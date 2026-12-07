@@ -72,7 +72,7 @@ def handle(runtime: Any, raw_args: str) -> str:
             if not sha:
                 return "no committed change yet"
             return _git_show(runtime.skills, sha, path)
-        if len(target) == 12 and all(c in "0123456789abcdef" for c in target):
+        if len(target) >= 7 and all(c in "0123456789abcdef" for c in target):
             return _git_show(runtime.skills, target, path)
         return _entry_diff(runtime, target)
     return usage()

@@ -195,9 +195,11 @@ def render_review(
     reason: str = "",
     llm_summary: str | None = None,
     fallback: str = "",
+    auto_note: str | None = None,
+    skeleton: bool = False,
 ) -> str:
     content_mode = str(cfg.get("content", {}).get("mode") or "summary")
-    show_content = bool(cfg.get("notify", {}).get("include_content", True))
+    show_content = not skeleton and bool(cfg.get("notify", {}).get("include_content", True))
     skills = len(analysis.files)
     lines: list[str] = []
 
@@ -227,6 +229,8 @@ def render_review(
         lines.append(i18n.t("pending.note", lang, n=pending))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
+    if auto_note:
+        lines.append(auto_note)
     if mode == "llm" and not llm_summary and fallback:
         lines.append(i18n.t("fallback.note", lang, reason=fallback))
     return "\n".join(lines)

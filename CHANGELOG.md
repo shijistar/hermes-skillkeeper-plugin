@@ -2,6 +2,19 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-08
+
+- Ship the remaining test coverage: `/skillkeeper` commands, the curator pipeline (run window,
+  `.curator_state`, transitions) and the 15-minute pending sweep.
+- Add the isolated loader probe (`python -I`), AGENTS/PLUGIN/after-install docs and CI.
+- Honest switches: `git.enabled`, `notify.review`, `notify.curator`, `summary.llm_failure` and
+  `completion.mode` now change behaviour instead of being documented only. `thread` mode no longer
+  pretends a memory-only run can finish.
+- Reports carry the auto decision (`auto→digest (N files, +X/-Y)`) and the number of entries carried
+  over from a timed-out run, as the plan requires.
+- `post-install.sh` enables the plugin instead of asking for a gateway restart.
+- `/skillkeeper diff <sha>` accepts a full 40-character commit id.
+
 ## 2026-12-07
 
 - Initial plugin: commits background-review and curator changes to the skills library from the

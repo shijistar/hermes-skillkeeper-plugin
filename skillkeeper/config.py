@@ -175,7 +175,9 @@ language = "auto"
 enabled = true
 
 [completion]
-# auto | thread | idle — how a background review is considered finished.
+# auto   : review thread when available, quiet gap otherwise
+# idle   : always the quiet gap (use when an upgrade renames the review thread)
+# thread : review thread only; memory-only runs then wait for the 15-minute cap
 mode = "auto"
 idle_seconds = 20.0
 """

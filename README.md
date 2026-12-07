@@ -23,11 +23,13 @@ content-addressed blobs), so an edit the agent makes afterwards never leaks into
 
 ```bash
 hermes plugins install shijistar/hermes-skillkeeper-plugin
-cd ~/.hermes/profiles/<profile>/plugins/skillkeeper && ./post-install.sh --profile <profile>
-hermes gateway restart        # hooks load at startup
+~/.hermes/profiles/<profile>/plugins/skillkeeper/post-install.sh --profile <profile>
 ```
 
-Enable the plugin for the profile if it is not already (`plugins.enabled` in `config.yaml`).
+`post-install.sh` writes `config.toml` once (never overwrites it) and enables the plugin; the
+running gateway reloads the hooks, so no restart is needed. See [after-install.md](after-install.md)
+for the exact verification commands. To switch to a local checkout later, see the symlink recipe in
+[AGENTS.md](AGENTS.md) — install and symlink are mutually exclusive per profile.
 
 ## Configure
 
@@ -40,9 +42,13 @@ The keys that matter:
 | `summary.mode` | `auto` | `auto` picks `digest` or `llm` per change |
 | `summary.auto.max_files` / `max_added_lines` / `max_block_chars` | `2` / `40` / `1000` | all three must hold to use `digest` |
 | `summary.llm_timeout_seconds` | `8` | wall-clock cap, including the wait for an auxiliary slot |
+| `summary.llm_failure` | `digest` | `digest` falls back to the digest body; `skip` keeps only title + counts + sha |
+| `notify.review` / `notify.curator` | `true` / `true` | send the respective report |
 | `notify.include_content` | `true` | show skill/memory text in the message (turn off for group chats) |
 | `notify.language` | `auto` | `auto` follows the session language |
 | `notify.force_chat` | empty | where curator reports go; empty = most recent Feishu chat |
+| `git.enabled` | `true` | commit the pipelines; reports still go out when false |
+| `completion.mode` | `auto` | `auto` = review thread when available, else quiet gap; `idle` = always quiet gap |
 
 `llm` mode uses the active model — no provider or model config needed.
 
@@ -57,7 +63,7 @@ The keys that matter:
 ```
 
 The plugin also registers a read-only `skillkeeper:skillkeeper` skill so the agent knows where to
-look when you ask "刚才 review 改了什么".
+look when you ask what the last background review changed.
 
 ## What a report looks like
 
@@ -95,7 +101,9 @@ auto→digest (2 files, +24/-2)
 
 ```bash
 hermes plugins disable skillkeeper
-rm -rf ~/.hermes/profiles/<profile>/plugin-data/skillkeeper
+hermes plugins remove skillkeeper
 ```
 
-Commits already made are ordinary git history — revert them with `git revert`.
+Commits already made are ordinary git history — revert them with `git revert`. The plugin's own
+state lives under the profile's `plugin-data/skillkeeper/`; deleting that directory resets the
+cursor and the curator snapshot.

@@ -21,7 +21,9 @@ def sha_of(path: Path) -> str:
 
 def store_blob(home: Path, data: bytes) -> str:
     digest = hashlib.sha256(data).hexdigest()
-    (home / ".curator_backups" / "blobs" / digest).write_bytes(data)
+    path = home / ".curator_backups" / "blobs" / digest
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
     return digest
 
 

@@ -41,9 +41,11 @@ class Skillkeeper:
         self.cfg = dict(cfg) if cfg is not None else config_mod.load(self.plugin_dir / "config.toml")
         self.state = StateStore.from_context(ctx, self.home)
         self.clock = clock
-        self.tracker = CompletionTracker(
-            idle_seconds=float(config_mod.get(self.cfg, "completion.idle_seconds", 20.0)), clock=clock
-        )
+        self.completion_mode = str(config_mod.get(self.cfg, "completion.mode", "auto"))
+        idle_seconds = float(config_mod.get(self.cfg, "completion.idle_seconds", 20.0))
+        if self.completion_mode == "thread":
+            idle_seconds = float("inf")  # thread only; memory-only runs fall through to the 15-min cap
+        self.tracker = CompletionTracker(idle_seconds=idle_seconds, clock=clock)
         self._sender = sender or (lambda chat, text: notify.send_text(chat, text, home=self.home))
         self._committer = committer or (
             lambda changes, message: commit.try_commit(
@@ -63,6 +65,8 @@ class Skillkeeper:
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
         if not session_id:
             return
+        if str(config_mod.get(self.cfg, "completion.mode", "auto")) == "idle":
+            thread = None  # forced quiet-gap detection (host renamed the review thread)
         self._run_started_at.setdefault(session_id, self.clock())
         self.tracker.on_skill(session_id, thread)
         self._ensure_worker()
@@ -129,30 +133,53 @@ class Skillkeeper:
 
         changes = ledger.change_set(scoped, self.skills)
         message = self._review_message(scoped, changes)
-        commit_sha = self._committer(changes, message) if changes else None
+        commit_sha = None
+        if changes and bool(config_mod.get(self.cfg, "git.enabled", True)):
+            commit_sha = self._committer(changes, message)
 
         analysis = report.analyse(scoped, self.skills, self.home)
         mode, reason = report.choose_mode(self.cfg, analysis)
+        lang = self._language(session_id, data)
+        auto_note = None
+        if reason != "config":
+            auto_note = i18n.t(
+                "auto.note",
+                lang,
+                mode=mode,
+                files=len(analysis.files),
+                added=analysis.added,
+                removed=analysis.removed,
+            )
         llm_summary, fallback = (None, "")
+        skeleton = False
         if mode == "llm" and str(config_mod.get(self.cfg, "content.mode")) != "diff":
             llm_summary, fallback = self._summarize(analysis, run)
             if not llm_summary:
-                mode = "digest"
+                skeleton = str(config_mod.get(self.cfg, "summary.llm_failure", "digest")) == "skip"
+        carried = sum(
+            1
+            for item in scoped
+            if str((item.get("evidence") or {}).get("session_id") or "") in pending_sessions
+        )
         text = report.render_review(
             self.cfg,
-            self._language(session_id, data),
+            lang,
             analysis,
             memory_items=[{"target": e.target, "text": e.text, "staged": e.staged} for e in run.memory],
             commit_sha=commit_sha,
-            pending=0,
+            pending=carried,
             mode=mode,
             reason=reason,
             llm_summary=llm_summary,
             fallback=fallback,
+            auto_note=auto_note,
+            skeleton=skeleton,
         )
         chat_id = self._chat_resolver(session_id)
-        if chat_id:
+        if chat_id and bool(config_mod.get(self.cfg, "notify.review", True)):
             self._sender(chat_id, text)
+        elif chat_id:
+            LOGGER.info("skillkeeper: notify.review = false; report not sent")
         else:
             LOGGER.info("skillkeeper: no Feishu chat for session %s; report not sent", session_id)
         self.state.update(
@@ -207,7 +234,6 @@ class Skillkeeper:
         except (OSError, ValueError) as exc:
             LOGGER.warning("skillkeeper: cannot read %s: %s", run_json, exc)
         counts = dict(record.get("auto_transitions") or {})
-        counts.update({k: v for k, v in (record.get("counts") or {}).items() if k in counts} or {})
         started = str(record.get("started_at") or "")
         entries = ledger.read_entries(self.ledger_path)
         scoped = [entry for entry in entries if entry.get("actor") == "curator"]
@@ -217,7 +243,9 @@ class Skillkeeper:
         state_file = self.skills / ".curator_state"
         if state_file.exists():
             changes[".curator_state"] = commit.sha256_file(state_file)
-        commit_sha = self._committer(changes, self._curator_message(counts, record)) if changes else None
+        commit_sha = None
+        if changes and bool(config_mod.get(self.cfg, "git.enabled", True)):
+            commit_sha = self._committer(changes, self._curator_message(counts, record))
 
         data = self.state.load()
         previous = dict(data.get("curator_states") or {})
@@ -239,7 +267,10 @@ class Skillkeeper:
         )
         chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or self._recent_chat()
         if chat_id:
-            self._sender(chat_id, text)
+            if bool(config_mod.get(self.cfg, "notify.curator", True)):
+                self._sender(chat_id, text)
+            else:
+                LOGGER.info("skillkeeper: notify.curator = false; report not sent")
         self.state.update(
             curator_states=current,
             last_report={"kind": "curator", "text": text, "commit": commit_sha},
@@ -387,6 +418,18 @@ def register(ctx: Any) -> None:
     home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     plugin_dir = Path(__file__).resolve().parent.parent
     runtime = Skillkeeper(home=home, plugin_dir=plugin_dir, ctx=ctx, llm=_ctx_llm(ctx))
+
+    # The only private seam in this plugin: Hermes exposes no public "am I in a background
+    # review" API. Probe it once so an upgrade that moves the module is visible in the log
+    # instead of silently disabling both pipelines.
+    try:
+        from tools.skill_provenance import is_background_review as _probe  # noqa: F401
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            "skillkeeper: tools.skill_provenance is unavailable; background-review detection is OFF"
+        )
+    else:
+        LOGGER.info("skillkeeper: registered (provenance seam ok)")
 
     def on_skill_lifecycle(**kwargs: Any) -> None:
         if not _is_background_review():

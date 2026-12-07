@@ -48,11 +48,22 @@ else
 fi
 
 mkdir -p "$HERMES_HOME/profiles/$PROFILE/plugin-data/$PLUGIN_NAME"
+
+if command -v hermes >/dev/null 2>&1; then
+  if hermes -p "$PROFILE" plugins enable "$PLUGIN_NAME" >/dev/null 2>&1; then
+    echo "==> enabled $PLUGIN_NAME for profile $PROFILE (gateway reloaded the hooks)"
+  else
+    echo "==> could not enable automatically; run: hermes -p $PROFILE plugins enable $PLUGIN_NAME" >&2
+  fi
+else
+  echo "==> hermes is not on PATH; enable with: hermes -p $PROFILE plugins enable $PLUGIN_NAME"
+fi
+
 cat <<EOF
 
 Next steps:
-  1. Ensure the plugin is enabled for this profile (plugins.enabled in config.yaml).
-  2. Restart the gateway so the hooks load:  hermes gateway restart
-  3. Trigger a review or curator run, then check:
+  1. Confirm:   hermes -p $PROFILE plugins info $PLUGIN_NAME
+  2. In a chat: /skillkeeper config
+  3. After the next background review or curator run:
        git -C "$HERMES_HOME/profiles/$PROFILE/skills" log --oneline -5
 EOF
