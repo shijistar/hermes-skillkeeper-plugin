@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Callable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class FakeContext:
+    def __init__(self) -> None:
+        self.hooks: dict[str, Callable[..., None]] = {}
+
+    def register_hook(self, name: str, callback) -> None:  # noqa: ANN001 - test double
+        self.hooks[name] = callback
+        assert callable(callback)
+
+
+def load_plugin():
+    spec = importlib.util.spec_from_file_location(
+        "skillkeeper_plugin", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)]
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["skillkeeper_plugin"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_register_is_importable_and_wires_three_hooks(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    module = load_plugin()
+    ctx = FakeContext()
+    module.register(ctx)
+    assert sorted(ctx.hooks) == ["on_skill_lifecycle", "post_curator_run", "post_tool_call"]
+
+
+def test_hooks_are_noops_outside_a_background_review(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    (home / "skills").mkdir(parents=True)
+    module = load_plugin()
+    ctx = FakeContext()
+    module.register(ctx)
+
+    # Foreground traffic: is_background_review() is False, so nothing may be tracked.
+    ctx.hooks["on_skill_lifecycle"](action="patch", skill_name="demo", session_id="s1")
+    ctx.hooks["post_tool_call"](
+        tool_name="memory", args={"target": "user", "content": "x"}, result="{}", session_id="s1"
+    )
+    ctx.hooks["post_curator_run"](run_dir=str(tmp_path), run_json_path="", dry_run=True)
+
+    assert not (home / "plugin-data" / "skillkeeper" / "state.json").exists()

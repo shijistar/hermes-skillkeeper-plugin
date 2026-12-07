@@ -1,0 +1,48 @@
+# skillkeeper — precise, ledger-driven auto-commit for the skills library.
+# Copy to config.toml (post-install.sh does it) and edit there; `/skillkeeper config`
+# prints the values actually in effect.
+
+[content]
+# diff    : paste the raw diff (bounded by [content.diff])
+# summary : render a summary (see [summary])
+mode = "summary"
+
+[content.diff]
+max_lines_per_file = 40
+max_lines_total = 120
+
+[summary]
+# digest : structured digest, no model call
+# llm    : summarize with the active model
+# auto   : decide per change using [summary.auto]
+mode = "auto"
+# Wall-clock cap, including time spent waiting for an auxiliary concurrency slot.
+llm_timeout_seconds = 8.0
+# digest | skip — what to do when the llm call times out or fails.
+llm_failure = "digest"
+
+[summary.auto]
+# All three must hold to use digest; any breach selects llm.
+# Line/block counts, not total characters: long paths and code fences inflate those.
+max_files = 2
+max_added_lines = 40
+max_block_chars = 1000
+
+[notify]
+review = true
+curator = true
+# Empty = the most recently active Feishu conversation.
+force_chat = ""
+# Whether the message shows skill/memory text (turn off for shared group chats).
+include_content = true
+# auto | en | zh-CN | zh-TW | zh-HK
+language = "auto"
+
+[git]
+enabled = true
+
+[completion]
+# auto | thread | idle — how a background review is considered finished.
+# thread uses the bg-review thread; idle waits for a quiet gap (memory-only reviews).
+mode = "auto"
+idle_seconds = 20.0

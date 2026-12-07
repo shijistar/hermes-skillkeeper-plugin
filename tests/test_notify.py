@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from skillkeeper import notify
+
+
+def make_db(path: Path, rows: list[tuple[str, str, str]]) -> Path:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, chat_id TEXT, source TEXT)")
+        connection.executemany("INSERT INTO sessions VALUES (?, ?, ?)", rows)
+        connection.commit()
+    finally:
+        connection.close()
+    return path
+
+
+def test_resolve_chat_id_prefers_feishu_rows(tmp_path: Path) -> None:
+    notify.reset_chat_cache()
+    db = make_db(
+        tmp_path / "state.db",
+        [
+            ("chat-session", "oc_abc123", "feishu"),
+            ("cli-session", "20261207_101010_abcdef", "cli"),
+            ("bad-prefix", "local-1", "feishu"),
+        ],
+    )
+    assert notify.resolve_chat_id("chat-session", [db], home=tmp_path) == "oc_abc123"
+    assert notify.resolve_chat_id("cli-session", [db], home=tmp_path) is None
+    assert notify.resolve_chat_id("bad-prefix", [db], home=tmp_path) is None
+    assert notify.resolve_chat_id("missing", [db], home=tmp_path) is None
+
+
+def test_resolve_chat_id_survives_a_missing_db(tmp_path: Path) -> None:
+    notify.reset_chat_cache()
+    assert notify.resolve_chat_id("x", [tmp_path / "nope.db"], home=tmp_path) is None
+
+
+def test_credentials_come_from_env_or_dotenv(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / ".env").write_text(
+        'FEISHU_APP_ID="cli_from_file"\nFEISHU_APP_SECRET=secret_from_file\nFEISHU_DOMAIN=feishu\n',
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
+    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
+    monkeypatch.delenv("FEISHU_DOMAIN", raising=False)
+    assert notify.feishu_credentials(tmp_path) == ("cli_from_file", "secret_from_file", "feishu")
+
+    monkeypatch.setenv("FEISHU_APP_ID", "cli_from_env")
+    assert notify.feishu_credentials(tmp_path)[0] == "cli_from_env"
+
+
+def test_send_text_posts_and_redacts(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("FEISHU_APP_ID", "cli_x")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "sec")
+    monkeypatch.delenv("FEISHU_DOMAIN", raising=False)
+    calls: list[tuple[str, dict, dict | None]] = []
+
+    def fake_post(url: str, payload: dict, headers: dict | None = None) -> dict:
+        calls.append((url, payload, headers))
+        if "tenant_access_token" in url:
+            return {"code": 0, "tenant_access_token": "tok-1", "expire": 7200}
+        return {"code": 0, "data": {"message_id": "om_1"}}
+
+    token_blob = "sk-" + "a" * 24
+    result = notify.send_text(
+        "oc_abc", f"hello {token_blob}", home=tmp_path, post=fake_post
+    )
+    assert result == "om_1"
+    assert len(calls) == 2
+    url, payload, headers = calls[1]
+    assert "im/v1/messages" in url
+    assert payload["receive_id"] == "oc_abc"
+    assert token_blob not in payload["content"]
+    assert headers and headers["Authorization"].startswith("Bearer ")
+
+
+def test_send_text_without_credentials_is_silent(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
+    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
+    assert notify.send_text("oc_abc", "hi", home=tmp_path) is None
+
+
+def test_redact_masks_long_tokens() -> None:
+    raw = "token=abcdefghijklmnopqrstuvwxyz0123456789 end"
+    assert "abcdefghijklmnopqrstuvwxyz0123456789" not in notify.redact(raw)
