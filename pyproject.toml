@@ -4,9 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermes-skillkeeper-plugin"
-version = "0.1.0"
+version = "0.2.0"
 description = "Precise ledger-driven auto-commit for the Hermes skills library, plus change reports."
 requires-python = ">=3.11"
+
+# Flat layout: the plugin root is the package entry, `skills/` is data, and only
+# `skillkeeper/` is importable. Without this, setuptools refuses the build
+# ("Multiple top-level packages discovered"), which blocks `plugins enable`.
+[tool.setuptools]
+packages = ["skillkeeper"]
+
+[tool.setuptools.package-data]
+skillkeeper = ["locales/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

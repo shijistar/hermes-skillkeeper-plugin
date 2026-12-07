@@ -44,7 +44,7 @@ if [ -f "$CONFIG" ]; then
   echo "==> config.toml already exists, leaving it untouched"
 else
   cp "$PLUGIN_DIR/config.example.toml" "$CONFIG"
-  echo "==> wrote $CONFIG (edit it, then restart the gateway)"
+  echo "==> wrote $CONFIG (edit it any time; the plugin re-reads it per run)"
 fi
 
 mkdir -p "$HERMES_HOME/profiles/$PROFILE/plugin-data/$PLUGIN_NAME"
