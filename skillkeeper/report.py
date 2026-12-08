@@ -17,8 +17,9 @@ from .ledger import relpath
 
 LOGGER = logging.getLogger(__name__)
 
-_MAX_FILES = 8
-_MAX_HEADINGS = 3
+# Digest limits come from ``content.digest``; 0 means no limit (show everything).
+_DEFAULT_DIGEST_FILES = 0
+_DEFAULT_DIGEST_HEADINGS = 0
 _MAX_MEMORY_LINES = 4
 
 
@@ -112,7 +113,7 @@ def _diff_metrics(before: str, after: str, rel: str) -> tuple[list[str], int, in
             block = 0
         else:
             block = 0
-    return diff, added, removed, headings[:5], best_block
+    return diff, added, removed, headings, best_block
 
 
 def analyse(
@@ -228,12 +229,17 @@ def render_review(
             lines.append(i18n.t("staged.line", lang, n=staged))
     else:
         if show_content:
-            for item in analysis.files[:_MAX_FILES]:
+            limits = cfg.get("content", {}).get("digest", {}) or {}
+            max_files = int(limits.get("max_files", _DEFAULT_DIGEST_FILES) or 0)
+            max_headings = int(limits.get("max_headings", _DEFAULT_DIGEST_HEADINGS) or 0)
+            shown = analysis.files if max_files <= 0 else analysis.files[:max_files]
+            for item in shown:
                 lines.append(_item_line(item, lang))
-                for heading in (item.headings if skills <= 3 else [])[:_MAX_HEADINGS]:
+                headings = item.headings if max_headings <= 0 else item.headings[:max_headings]
+                for heading in headings:
                     lines.append(i18n.t("heading", lang, text=heading))
-            if skills > _MAX_FILES:
-                lines.append(i18n.t("truncated", lang, n=skills - _MAX_FILES))
+            if max_files > 0 and skills > max_files:
+                lines.append(i18n.t("truncated", lang, n=skills - max_files))
         if llm_summary:
             lines.append(llm_summary.strip())
         lines.extend(memory_lines)
