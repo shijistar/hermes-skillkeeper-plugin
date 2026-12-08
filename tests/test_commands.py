@@ -48,7 +48,7 @@ def test_config_reports_effective_values(repo: Path) -> None:
 
     assert "content.mode = summary" in text
     assert "summary.mode = digest" in text
-    assert "last entry = entry-7" in text
+    assert "cursor = entry-7" in text
     assert "last report = review @ abc123" in text
 
 

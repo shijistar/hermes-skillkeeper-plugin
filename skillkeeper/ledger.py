@@ -80,6 +80,10 @@ def _rel(path_value: Any, repo_root: Path) -> str | None:
     return os.path.relpath(absolute, root)
 
 
+# Public name: ``report`` and ``commands`` need the same relative-path rule.
+relpath = _rel
+
+
 def change_set(entries: Iterable[dict[str, Any]], repo_root: Path) -> dict[str, str | None]:
     """``relative path -> expected sha256`` (``None`` = the path must be removed).
 
@@ -106,3 +110,68 @@ def change_set(entries: Iterable[dict[str, Any]], repo_root: Path) -> dict[str, 
 
 def last_id(entries: list[dict[str, Any]]) -> str | None:
     return entries[-1].get("id") if entries else None
+
+
+# The cursor domain is the review pipeline's view: curator writes, archive excluded.
+def cursor_domain(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return excluding_actions(by_actor(entries, "curator"), {"archive"})
+
+
+def ids_of(entries: Iterable[dict[str, Any]]) -> list[str]:
+    return [str(entry.get("id") or "") for entry in entries if entry.get("id")]
+
+
+MAX_SETTLED = 500
+
+
+def settle(settled: Iterable[str], new_ids: Iterable[str]) -> list[str]:
+    """Union of *settled* and *new_ids*, oldest first, bounded to the newest id:s."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for candidate in (*settled, *new_ids):
+        text = str(candidate or "")
+        if text and text not in seen:
+            out.append(text)
+            seen.add(text)
+    dropped = len(out) - MAX_SETTLED
+    if dropped > 0:
+        LOGGER.info("skillkeeper: dropping %d settled id(s) from the state window", dropped)
+    return out[-MAX_SETTLED:]
+
+
+def unsettled_window(
+    entries: list[dict[str, Any]], cursor: str | None, settled: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Entries after *cursor* that no pipeline has settled yet.
+
+    ``entries`` must already be in the cursor domain.
+    """
+    done = {str(item) for item in settled}
+    return [entry for entry in entries_after(entries, cursor) if str(entry.get("id") or "") not in done]
+
+
+def advance_cursor(
+    entries: list[dict[str, Any]], cursor: str | None, settled: Iterable[str]
+) -> tuple[str | None, list[str]]:
+    """Advance *cursor* over the contiguous run of settled entries.
+
+    Stops at the first unsettled entry: an earlier session's run must never move
+    the watermark past entries that a later session has not handled yet.
+    """
+    remaining = {str(item) for item in settled if str(item) != cursor}
+    index = 0
+    if cursor:
+        found = next((i for i, entry in enumerate(entries) if entry.get("id") == cursor), None)
+        if found is None:
+            # The ledger was rotated or trimmed; keeping the cursor is the only
+            # non-destructive choice — the window falls back to "everything".
+            return cursor, sorted(remaining)
+        index = found + 1
+    while index < len(entries):
+        entry_id = str(entries[index].get("id") or "")
+        if entry_id not in remaining:
+            break
+        remaining.discard(entry_id)
+        cursor = entry_id
+        index += 1
+    return cursor, sorted(remaining)

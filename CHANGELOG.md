@@ -4,6 +4,24 @@ Version lives in `plugin.yaml`; entries are dated.
 
 ## 2026-12-08
 
+- **Cursor semantics rewritten.** One global watermark plus a bounded settled-id set; a run settles
+  only what it handled, the watermark stops at the first unsettled entry, and a failed commit settles
+  nothing. Fixes the cross-session replay that produced empty commits, duplicate reports and a
+  watermark that walked backwards, and stops the review and curator pipelines from committing the
+  same entry twice.
+- A commit whose tree equals `HEAD` is no longer created (it settles the entries instead).
+- `StateStore` serialises its writers: an in-process `RLock` plus an advisory `flock`, so a second
+  Hermes process cannot lose fields. `remember_session` and the language sampler now only touch
+  memory; the worker flushes them.
+- `config.toml` edits apply without a restart (and a broken file keeps the last good values).
+- `completion.mode = "idle"` now really is the fallback when upstream renames the review thread.
+- `notify.language = "auto"` now works: a `pre_llm_call` sampler classifies the user's script per
+  session (`langdetect.py` + `data/zh_variants.json`), with a 30-day TTL and no English takeover.
+- The LLM summary prompt, the diff truncation note and the memory lines follow the report language.
+- Every git call has a 30 s timeout; a failed post-commit index re-sync is retried by the worker.
+- A curator run without `started_at` reports without committing; truncated lists say `… (+N)`.
+- Missing blobs are rendered as "content unavailable" instead of as empty files.
+
 - Ship the remaining test coverage: `/skillkeeper` commands, the curator pipeline (run window,
   `.curator_state`, transitions) and the 15-minute pending sweep.
 - Add the isolated loader probe (`python -I`), AGENTS/PLUGIN/after-install docs and CI.

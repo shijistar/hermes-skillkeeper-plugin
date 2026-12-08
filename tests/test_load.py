@@ -28,13 +28,18 @@ def load_plugin():
     return module
 
 
-def test_register_is_importable_and_wires_three_hooks(tmp_path: Path, monkeypatch) -> None:
+def test_register_is_importable_and_wires_every_hook(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     module = load_plugin()
     ctx = FakeContext()
     module.register(ctx)
-    assert sorted(ctx.hooks) == ["on_skill_lifecycle", "post_curator_run", "post_tool_call"]
+    assert sorted(ctx.hooks) == [
+        "on_skill_lifecycle",
+        "post_curator_run",
+        "post_tool_call",
+        "pre_llm_call",
+    ]
 
 
 def test_hooks_are_noops_outside_a_background_review(tmp_path: Path, monkeypatch) -> None:

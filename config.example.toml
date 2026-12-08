@@ -36,6 +36,8 @@ force_chat = ""
 # Whether the message shows skill/memory text (turn off for shared group chats).
 include_content = true
 # auto | en | zh-CN | zh-TW | zh-HK
+# auto samples the user's own messages per session (script level: Latin -> en,
+# traditional-only glyphs -> zh-TW, Cantonese glyphs -> zh-HK, plain Chinese -> zh-CN).
 language = "auto"
 
 [git]

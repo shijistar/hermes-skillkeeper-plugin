@@ -21,7 +21,6 @@ class ReviewEvent:
     target: str = ""
     text: str = ""
     staged: bool = False
-    path: str = ""
     at: float = 0.0
 
 
@@ -33,10 +32,6 @@ class Run:
     events: list[ReviewEvent] = field(default_factory=list)
     last_event_at: float = 0.0
     started_at: float = 0.0
-
-    @property
-    def skills(self) -> int:
-        return sum(1 for event in self.events if event.kind == "skill")
 
     @property
     def memory(self) -> list[ReviewEvent]:
@@ -100,6 +95,16 @@ class CompletionTracker:
             run = self._runs.get(session_id)
             return bool(run) and self._is_ready_locked(run)
 
+    def set_idle_seconds(self, value: float) -> None:
+        """Apply a ``config.toml`` edit to the runs that are already in flight."""
+        with self._lock:
+            self._idle_seconds = float(value)
+
+    @property
+    def idle_seconds(self) -> float:
+        with self._lock:
+            return self._idle_seconds
+
     def ready_sessions(self) -> list[str]:
         with self._lock:
             return [session_id for session_id, run in self._runs.items() if self._is_ready_locked(run)]
@@ -107,15 +112,3 @@ class CompletionTracker:
     def pop(self, session_id: str) -> Run | None:
         with self._lock:
             return self._runs.pop(session_id, None)
-
-    def wait_seconds(self, session_id: str) -> float:
-        """How long until the idle path could fire (0 when thread-based or unknown)."""
-        with self._lock:
-            run = self._runs.get(session_id)
-            if run is None or run.thread is not None:
-                return 0.0
-            return max(0.0, self._idle_seconds - (self._clock() - run.last_event_at))
-
-    def sessions(self) -> list[str]:
-        with self._lock:
-            return list(self._runs)

@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from . import i18n
 from .commit import read_blob
-from .ledger import _rel
+from .ledger import relpath
 
 LOGGER = logging.getLogger(__name__)
 
@@ -61,12 +61,12 @@ def _states(entries: Iterable[dict[str, Any]], repo_root: Path) -> dict[str, dic
     for entry in entries:
         action = str(entry.get("action") or "patch")
         for item in entry.get("before") or []:
-            rel = _rel((item or {}).get("path"), repo_root)
+            rel = relpath((item or {}).get("path"), repo_root)
             if rel:
                 states.setdefault(rel, {"before": None, "after": None, "action": action})
                 states[rel]["before"] = str(item.get("sha256") or "")
         for item in entry.get("after") or []:
-            rel = _rel((item or {}).get("path"), repo_root)
+            rel = relpath((item or {}).get("path"), repo_root)
             if rel:
                 states.setdefault(rel, {"before": None, "after": None, "action": action})
                 states[rel]["after"] = str(item.get("sha256") or "")
@@ -75,6 +75,9 @@ def _states(entries: Iterable[dict[str, Any]], repo_root: Path) -> dict[str, dic
 
 
 def _text(data: bytes | None) -> str | None:
+    """Decoded text, ``None`` when the blob is missing or not UTF-8 (never "empty")."""
+    if data is None:
+        return None
     if not data:
         return ""
     try:
@@ -158,6 +161,8 @@ def choose_mode(cfg: Mapping[str, Any], analysis: Analysis) -> tuple[str, str]:
 def _item_line(item: FileDiff, lang: str) -> str:
     path = Path(item.rel)
     name = path.parent.name if path.name == "SKILL.md" else path.name
+    if item.unreadable:
+        return i18n.t("item.unreadable", lang, name=name)
     if item.action == "delete":
         return i18n.t("item.delete", lang, name=name)
     if item.action == "create":
@@ -198,6 +203,8 @@ def render_review(
     auto_note: str | None = None,
     skeleton: bool = False,
     no_repo: bool = False,
+    commit_error: str = "",
+    pending_dropped: int = 0,
 ) -> str:
     content_mode = str(cfg.get("content", {}).get("mode") or "summary")
     show_content = not skeleton and bool(cfg.get("notify", {}).get("include_content", True))
@@ -209,8 +216,16 @@ def render_review(
     elif memory_items:
         lines.append(i18n.t("review.title_memory", lang))
 
+    memory_lines: list[str] = []
+    staged = 0
+    if show_content:
+        memory_lines, staged = _memory_lines(memory_items, lang)
+
     if content_mode == "diff" and skills and show_content:
-        lines.extend(_render_diff(cfg, analysis))
+        lines.extend(_render_diff(cfg, analysis, lang))
+        lines.extend(memory_lines)
+        if staged:
+            lines.append(i18n.t("staged.line", lang, n=staged))
     else:
         if show_content:
             for item in analysis.files[:_MAX_FILES]:
@@ -218,20 +233,23 @@ def render_review(
                 for heading in (item.headings if skills <= 3 else [])[:_MAX_HEADINGS]:
                     lines.append(i18n.t("heading", lang, text=heading))
             if skills > _MAX_FILES:
-                lines.append(i18n.t("truncated", lang))
+                lines.append(i18n.t("truncated", lang, n=skills - _MAX_FILES))
         if llm_summary:
             lines.append(llm_summary.strip())
-        memory_lines, staged = _memory_lines(memory_items, lang) if show_content else ([], 0)
         lines.extend(memory_lines)
         if staged:
             lines.append(i18n.t("staged.line", lang, n=staged))
 
     if pending:
         lines.append(i18n.t("pending.note", lang, n=pending))
+    if pending_dropped:
+        lines.append(i18n.t("pending.dropped", lang, n=pending_dropped))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
     elif no_repo:
         lines.append(i18n.t("git.no_repo", lang))
+    if commit_error:
+        lines.append(i18n.t("commit.failed", lang, error=commit_error[:160]))
     if auto_note:
         lines.append(auto_note)
     if mode == "llm" and not llm_summary and fallback:
@@ -239,7 +257,7 @@ def render_review(
     return "\n".join(lines)
 
 
-def _render_diff(cfg: Mapping[str, Any], analysis: Analysis) -> list[str]:
+def _render_diff(cfg: Mapping[str, Any], analysis: Analysis, lang: str) -> list[str]:
     limits = cfg.get("content", {}).get("diff", {}) or {}
     per_file = int(limits.get("max_lines_per_file", 40))
     total = int(limits.get("max_lines_total", 120))
@@ -247,7 +265,7 @@ def _render_diff(cfg: Mapping[str, Any], analysis: Analysis) -> list[str]:
     used = 0
     for item in analysis.files:
         if used >= total:
-            out.append(i18n.t("truncated", "en"))
+            out.append(i18n.t("truncated", lang, n=1))
             break
         for line in item.diff_lines[:per_file]:
             if used >= total:
@@ -269,6 +287,8 @@ def render_curator(
     llm_error: str | None = None,
     commit_sha: str | None = None,
     no_repo: bool = False,
+    window_unknown: bool = False,
+    commit_error: str = "",
 ) -> str:
     lines = [i18n.t("curator.title", lang, run=run_number, duration=duration)]
     lines.append(
@@ -282,17 +302,28 @@ def render_curator(
         )
     )
     if transitions:
-        lines.append(i18n.t("curator.transitions", lang, items=", ".join(list(transitions)[:6])))
+        lines.append(i18n.t("curator.transitions", lang, items=_joined(transitions, 6)))
     if consolidated:
-        lines.append(i18n.t("curator.consolidated", lang, items=", ".join(list(consolidated)[:3])))
+        lines.append(i18n.t("curator.consolidated", lang, items=_joined(consolidated, 3)))
     if llm_error:
         lines.append(i18n.t("curator.llm_error", lang, error=str(llm_error)[:120]))
     elif llm_summary is not None and str(llm_summary).strip():
         lines.append(str(llm_summary).strip())
     elif not transitions and not consolidated and not counts.get("marked_stale"):
         lines.append(i18n.t("curator.no_changes", lang))
+    if window_unknown:
+        lines.append(i18n.t("curator.window_unknown", lang))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
     elif no_repo:
         lines.append(i18n.t("git.no_repo", lang))
+    if commit_error:
+        lines.append(i18n.t("commit.failed", lang, error=commit_error[:160]))
     return "\n".join(lines)
+
+
+def _joined(items: Sequence[str], limit: int) -> str:
+    """``a, b, c … (+N)`` so a truncated list never looks complete."""
+    shown = list(items)[:limit]
+    rest = len(items) - len(shown)
+    return ", ".join(shown) + (f" … (+{rest})" if rest > 0 else "")

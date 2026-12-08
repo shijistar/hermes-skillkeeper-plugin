@@ -104,8 +104,12 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
-def load(path: Path | str | None) -> dict[str, Any]:
-    """Load ``config.toml`` (missing/broken file -> defaults). Never raises."""
+def load(path: Path | str | None, *, previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Load ``config.toml`` (missing file -> defaults; broken file -> *previous*).
+
+    ``previous`` is what a running plugin passed in: a syntax error in a hand edit
+    must not silently reset every option to its default. Never raises.
+    """
     data: Any = {}
     if path:
         try:
@@ -114,6 +118,8 @@ def load(path: Path | str | None) -> dict[str, Any]:
             data = {}
         except (OSError, ValueError) as exc:
             LOGGER.warning("skillkeeper: cannot read config %s: %s", path, exc)
+            if previous is not None:
+                return copy.deepcopy(previous)
             data = {}
     return validate(_merge(DEFAULTS, data))
 
@@ -169,6 +175,8 @@ force_chat = ""
 # Whether the message shows skill/memory text (turn off for shared group chats).
 include_content = true
 # auto | en | zh-CN | zh-TW | zh-HK
+# auto samples the user's own messages per session (Latin -> en, traditional-only
+# glyphs -> zh-TW, Cantonese glyphs -> zh-HK, plain Chinese -> zh-CN).
 language = "auto"
 
 [git]

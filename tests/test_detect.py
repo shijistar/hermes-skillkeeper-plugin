@@ -77,7 +77,7 @@ def test_events_are_split_by_kind_and_pop_clears() -> None:
 
     run = tracker.pop("s1")
     assert run is not None
-    assert run.skills == 1
+    assert sum(1 for event in run.events if event.kind == "skill") == 1
     assert len(run.memory) == 1
     assert run.memory[0].target == "user"
     assert run.memory[0].staged is True

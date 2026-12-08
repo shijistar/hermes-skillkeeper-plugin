@@ -53,7 +53,8 @@ def test_rename_commits_both_sides(repo: Path, home: Path) -> None:
 
 def test_empty_change_set_is_a_noop(repo: Path, home: Path) -> None:
     before = head_count(repo)
-    assert commit_mod.commit_changes(repo, {}, "nothing", hermes_home=home) is None
+    result = commit_mod.commit_changes(repo, {}, "nothing", hermes_home=home)
+    assert result.empty and result.sha is None
     assert head_count(repo) == before
 
 
@@ -66,7 +67,8 @@ def test_detached_head_is_refused(repo: Path, home: Path) -> None:
 def test_missing_blob_fails_open(repo: Path, home: Path) -> None:
     with pytest.raises(commit_mod.GitError):
         commit_mod.commit_changes(repo, {"gone.md": "0" * 64}, "x", hermes_home=home)
-    assert commit_mod.try_commit(repo, {"gone.md": "0" * 64}, "x", hermes_home=home) is None
+    failed = commit_mod.try_commit(repo, {"gone.md": "0" * 64}, "x", hermes_home=home)
+    assert failed.sha is None and "no content" in failed.error
 
 
 def test_concurrent_commits_serialise(repo: Path, home: Path) -> None:

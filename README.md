@@ -91,15 +91,16 @@ auto→digest (2 files, +24/-2)
 
 ## Known limits
 
-- `.curator_ledger.jsonl` is committed as a whole file, so it can carry ledger lines written by
-  the foreground agent. Skill files themselves are never mixed.
-- Two reviews in the same skills repo at the same time are reported as one message.
+- The ledger file is never committed; it only supplies the bytes. Foreground (`actor=agent`)
+  entries are filtered out before the commit and the report, so they never appear as review work.
+  Add `.curator_ledger.jsonl` to the skills repository's `.gitignore`.
+- Concurrent reviews are reported per session: each finished review sends its own message to its own
+  chat, and the shared cursor keeps their commits from overlapping.
 - The completion detection relies on the `bg-review` thread name; if upstream renames it, set
   `completion.mode = "idle"`. A public upstream hook would remove that seam entirely — see
   [docs/upstream-hooks.md](docs/upstream-hooks.md) and `scripts/upstream_seams.py`.
 - Re-syncing the index overwrites staged content for the same paths; avoid staging skill files by
-  hand while a review is running.
-- Requires git ≥ 2.39.
+  hand while a review is running, and check `git status` for `MM` if you do.
 
 ## Uninstall
 

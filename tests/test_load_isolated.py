@@ -31,6 +31,11 @@ def test_plugin_loads_without_the_repo_on_sys_path(tmp_path: Path) -> None:
 
     assert proc.returncode == 0, proc.stderr
     loaded = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert loaded["hooks"] == ["on_skill_lifecycle", "post_curator_run", "post_tool_call"]
+    assert loaded["hooks"] == [
+        "on_skill_lifecycle",
+        "post_curator_run",
+        "post_tool_call",
+        "pre_llm_call",
+    ]
     assert loaded["commands"] == ["skillkeeper"]
     assert loaded["skills"] == ["skillkeeper"]

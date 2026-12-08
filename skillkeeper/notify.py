@@ -177,7 +177,7 @@ def send_text(
             payload,
             {"Authorization": f"Bearer {token}"},
         )
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - HTTPException must not escape into a pipeline
         LOGGER.warning("skillkeeper: send failed: %s", exc)
         return None
     if data.get("code") != 0:

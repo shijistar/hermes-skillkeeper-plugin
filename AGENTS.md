@@ -9,7 +9,7 @@ and reports what changed to the active Feishu conversation.
 | Path | What it is | Key files |
 | --- | --- | --- |
 | repo root | Hermes plugin package: manifest, thin entry point | `plugin.yaml`, `__init__.py` |
-| `skillkeeper/` | Implementation modules, bottom-up (no import cycles) | `config.py`, `ledger.py`, `commit.py`, `detect.py`, `report.py`, `notify.py`, `state.py`, `bootstrap.py`, `commands.py`, `upstream.py`, `i18n.py` |
+| `skillkeeper/` | Implementation modules, bottom-up (no import cycles) | `config.py`, `ledger.py`, `commit.py`, `detect.py`, `pipelines.py`, `report.py`, `notify.py`, `state.py`, `language.py`, `langdetect.py`, `bootstrap.py`, `commands.py`, `upstream.py`, `i18n.py` |
 | `skillkeeper/locales/` | Report copy (`en`, `zh-CN`, `zh-TW`, `zh-HK`) | `*.json` |
 | `skills/skillkeeper/` | Read-only skill registered with the plugin | `SKILL.md` |
 | `docs/` | Design notes that outlive the code | `upstream-hooks.md` |
@@ -38,7 +38,8 @@ hermes-skillkeeper-plugin/
 ├── docs/upstream-hooks.md        # Plan A: the upstream hook that would replace the private seams
 ├── scripts/upstream_seams.py     # manual post-upgrade probe (the plugin also self-checks)
 ├── skillkeeper/
-│   ├── bootstrap.py              # hook wiring, single-flight worker, review/curator pipelines
+│   ├── bootstrap.py              # hook wiring, single-flight worker, config reload, language sampling
+│   ├── pipelines.py              # the two pipelines and the shared commit/settle step
 │   ├── commands.py               # /skillkeeper diff|report|config
 │   ├── commit.py                 # private-index commit engine (blobs, CAS, flock)
 │   ├── config.py                 # defaults, TOML merge, validation, commented template
@@ -47,7 +48,10 @@ hermes-skillkeeper-plugin/
 │   ├── ledger.py                 # ledger reading, entry slices, path set, tombstones
 │   ├── notify.py                 # session → chat resolution, Feishu delivery
 │   ├── report.py                 # digest / diff / llm rendering, auto decision
-│   ├── state.py                  # atomic JSON state (cursor, last report, snapshots)
+│   ├── state.py                  # atomic JSON state: in-process RLock + per-file flock
+│   ├── language.py               # per-session language memory (worker-written)
+│   ├── langdetect.py             # script-level zh/en detection
+│   ├── data/zh_variants.json     # detection tables (Unihan-derived)
 │   ├── upstream.py               # public-seam probe (read-only, no Hermes imports)
 │   └── locales/                  # report copy, one file per language
 ├── skills/skillkeeper/SKILL.md   # read-only skill for the agent
@@ -95,18 +99,23 @@ hermes -p <profile> plugins enable skillkeeper
 ## Invariants
 
 1. **Relative imports only.** Any absolute import passes pytest and fails in production.
-2. **Hook callbacks stay cheap.** `on_skill_lifecycle` and `post_curator_run` are unbounded and run
-   inline on the caller's thread — record and enqueue, never do I/O there. `post_tool_call` is
-   bounded and runs on a throwaway `hermes-hook-*` worker, which is why the review thread is
-   captured from `on_skill_lifecycle` instead.
+2. **Hook callbacks stay cheap.** `on_skill_lifecycle`, `pre_llm_call` and `post_curator_run` are
+   unbounded and run inline on the caller's thread — record and enqueue, never do I/O there.
+   `remember_session` and `sample_language` only touch memory; the worker flushes them.
+   `post_tool_call` is bounded and runs on a throwaway `hermes-hook-*` worker, which is why the
+   review thread is captured from `on_skill_lifecycle` instead.
 3. **Fail open.** A ledger, blob, config or git failure logs a warning and returns; it never raises
    into Hermes and never blocks the turn.
 4. **Bytes come from the ledger, not the worktree.** `commit.py` builds a private index and takes
    each file's content from the ledger blob when the on-disk hash differs. Never replace this with
    `git add` — `git add` stages whatever the file holds now, so a concurrent foreground edit leaks
    into the commit.
-5. **One run = one commit.** Every review or curator run produces at most one commit, referenced by
-   the report's sha.
+5. **One run = one commit, and nothing is committed twice.** Every review or curator run produces
+   at most one commit, referenced by the report's sha. Which ledger entries are handled is decided
+   by one shared watermark plus a bounded settled-id set (`ledger.settle` / `advance_cursor`): a run
+   settles only what it actually handled, the watermark stops at the first unsettled entry, and a
+   failed commit settles nothing. Never write `last_entry_id` from a run's own last id — that is the
+   cross-session replay bug.
 6. **Foreground edits are out of scope.** `actor=agent` ledger entries are neither committed nor
    reported; they stay in the working tree for the agent to commit itself.
 7. **No upstream changes.** The plugin only uses public hooks and `ctx`. `tools.skill_provenance` and
@@ -154,4 +163,11 @@ hermes -p <profile> plugins enable skillkeeper
 | `test_upstream.py` | install root, identity (stamp/git/mtime), scan, public-seam selection |
 | `test_upstream_check.py` | one message per install, re-notify after an upgrade, quiet no-op |
 | `test_upstream_seams.py` | the CLI: clean tree exits 0, a new hook exits 1, bad path exits 2 |
+| `test_cursor.py` | settlement, watermark, cross-session replay, double-pipeline dedupe |
+| `test_state.py` | concurrent `mutate`, two store instances, corrupt file |
+| `test_language.py` | per-session memory, debounce, TTL, flush |
+| `test_langdetect.py` | en / zh-TW / zh-HK / no-evidence |
+| `test_locales.py` | key + placeholder parity across the four languages |
+| `test_hooks.py` | config reload, idle fallback, language sampling |
+| `test_review_fixes.py` | empty tree, read-only `.git` recovery, archive window, llm timeout, unreadable blob |
 | `test_load.py` / `test_load_isolated.py` | registration and the real loader path |

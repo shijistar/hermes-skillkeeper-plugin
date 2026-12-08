@@ -17,6 +17,9 @@ from pathlib import Path
 LOGGER = logging.getLogger(__name__)
 
 SCAN_DIRS = ("hermes_cli", "agent", "gateway", "tools", "plugins")
+# Sub-packages matter (a hook added under ``tools/review/`` is a public seam too);
+# tests and bytecode are noise and dominate the file count.
+SKIP_DIRS = {"tests", "__pycache__", "node_modules", ".git"}
 
 # Names that would mean "upstream shipped the seam". Anything here makes the
 # migration in docs/upstream-hooks.md possible.
@@ -99,7 +102,9 @@ def scan(root: Path) -> dict[str, str | None]:
         base = root / directory
         if not base.is_dir():
             continue
-        for path in base.glob("*.py"):
+        for path in base.rglob("*.py"):
+            if SKIP_DIRS & set(path.relative_to(base).parts):
+                continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:

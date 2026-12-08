@@ -5,7 +5,6 @@
   "item.create": "• {name}  新建 +{added}",
   "item.write": "• {name}  文件 +{added}",
   "item.delete": "• {name}  删除",
-  "item.rename": "• {name} → {target}",
   "heading": "    + {text}",
   "memory.line": "• 记忆  {text}",
   "user.line": "• 用户画像  {text}",
@@ -13,7 +12,7 @@
   "commit.line": "提交：{sha}",
   "auto.note": "auto→{mode}（{files} 个文件，+{added}/−{removed}）",
   "fallback.note": "llm 不可用 → digest（{reason}）",
-  "truncated": "…（已截断）",
+  "truncated": "…（另有 {n} 项）",
   "pending.note": "另有 {n} 条来自此前超时未提交的运行",
   "git.no_repo": "技能目录不是 Git 仓库——已发送报告，未提交",
   "upstream.note": "🔧 skillkeeper：当前 Hermes 已提供 {seams}，可以去掉私有的复盘检测逻辑——见 docs/upstream-hooks.md。",
@@ -21,8 +20,10 @@
   "curator.counts": "检查 {checked} · 标记 stale {stale} · 归档 {archived} · 恢复 {reactivated}",
   "curator.transitions": "状态变化：{items}",
   "curator.consolidated": "合并：{items}",
-  "curator.llm_skipped": "LLM 合并：跳过（consolidation 关闭）",
   "curator.llm_error": "LLM 合并失败：{error}",
   "curator.no_changes": "无实质变化",
-  "common.none": "无"
+  "commit.failed": "⚠️ 提交失败，下一轮重试：{error}",
+  "pending.dropped": "⚠️ 超过待补交上限，丢弃 {n} 条",
+  "curator.window_unknown": "run.json 缺 started_at——仅报告，未提交",
+  "item.unreadable": "• {name}  （内容不可读）"
 }

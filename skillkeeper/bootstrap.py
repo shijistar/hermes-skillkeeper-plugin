@@ -1,7 +1,11 @@
-"""Orchestration: hook handlers, the completion worker, and the two pipelines."""
+"""Hook wiring, the single-flight worker, and the runtime the pipelines share.
+
+The pipelines themselves live in :mod:`skillkeeper.pipelines`; this module only
+turns Hermes events into work, keeps the worker alive, and owns the knobs
+(config reload, language memory, the injected committer) they read.
+"""
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import logging
 import threading
@@ -9,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import commit, config as config_mod, i18n, ledger, notify, report, upstream
+from . import commit, config as config_mod, i18n, langdetect, language as language_mod, pipelines, upstream
 from .detect import CompletionTracker
 from .state import StateStore
 
@@ -17,7 +21,9 @@ LOGGER = logging.getLogger(__name__)
 
 POLL_INTERVAL = 0.2
 MAX_WAIT_SECONDS = 15 * 60
-TAIL_GRACE_SECONDS = 300
+RESYNC_INTERVAL = 30.0
+RECENT_SESSIONS = 200
+LIFECYCLE_THREAD = "bg-review"
 
 
 class Skillkeeper:
@@ -30,7 +36,7 @@ class Skillkeeper:
         cfg: Mapping[str, Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sender: Callable[[str, str], Any] | None = None,
-        committer: Callable[[Mapping[str, str | None], str], str | None] | None = None,
+        committer: Callable[[Mapping[str, str | None], str], Any] | None = None,
         llm: Callable[[str, float], str | None] | None = None,
         chat_resolver: Callable[[str], str | None] | None = None,
     ) -> None:
@@ -38,20 +44,15 @@ class Skillkeeper:
         self.plugin_dir = Path(plugin_dir)
         self.skills = self.home / "skills"
         self.ledger_path = self.skills / ".curator_ledger.jsonl"
-        self.cfg = dict(cfg) if cfg is not None else config_mod.load(self.plugin_dir / "config.toml")
+        self.cfg_path = self.plugin_dir / "config.toml"
+        self._cfg_injected = cfg is not None
+        self.cfg = dict(cfg) if cfg is not None else config_mod.load(self.cfg_path)
         self.state = StateStore.from_context(ctx, self.home)
+        self.language_memory = language_mod.LanguageMemory(self.state)
         self.clock = clock
-        self.completion_mode = str(config_mod.get(self.cfg, "completion.mode", "auto"))
-        idle_seconds = float(config_mod.get(self.cfg, "completion.idle_seconds", 20.0))
-        if self.completion_mode == "thread":
-            idle_seconds = float("inf")  # thread only; memory-only runs fall through to the 15-min cap
-        self.tracker = CompletionTracker(idle_seconds=idle_seconds, clock=clock)
+        self.tracker = CompletionTracker(idle_seconds=self._idle_seconds(), clock=clock)
         self._sender = sender or (lambda chat, text: notify.send_text(chat, text, home=self.home))
-        self._committer = committer or (
-            lambda changes, message: commit.try_commit(
-                self.skills, changes, message, hermes_home=self.home
-            )
-        )
+        self._committer = committer or self._default_committer
         self._llm = llm
         self._chat_resolver = chat_resolver or (
             lambda session_id: notify.resolve_chat_id(session_id, home=self.home)
@@ -62,8 +63,71 @@ class Skillkeeper:
         self._pending_curator: list[dict[str, Any]] = []
         self._upstream_lock = threading.Lock()
         self._upstream_started = False
+        self._session_lock = threading.Lock()
+        self._recent: list[str] = list(self.state.load().get("recent_sessions") or [])
+        self._recent_dirty = False
+        self._unsynced: list[str] = []
+        self._unsynced_at = 0.0
 
-    # -- hooks ----------------------------------------------------------
+    # -- configuration ---------------------------------------------------
+    def _idle_seconds(self) -> float:
+        mode = str(config_mod.get(self.cfg, "completion.mode", "auto"))
+        if mode == "thread":
+            return float("inf")  # thread only; memory-only runs fall through to the cap
+        return float(config_mod.get(self.cfg, "completion.idle_seconds", 20.0))
+
+    def reload_config(self) -> None:
+        """Re-read ``config.toml`` so a hand edit applies without a restart.
+
+        A ``cfg`` passed to the constructor is a test fixture and stays fixed.
+        """
+        if self._cfg_injected:
+            return
+        self.cfg = config_mod.load(self.cfg_path, previous=self.cfg)
+        idle = self._idle_seconds()
+        if self.tracker.idle_seconds != idle:
+            self.tracker.set_idle_seconds(idle)
+
+    def language(self, session_id: str, data: Mapping[str, Any] | None = None) -> str:
+        configured = str(config_mod.get(self.cfg, "notify.language", "auto"))
+        if configured != "auto":
+            return configured
+        remembered = self.language_memory.get(session_id) if session_id else None
+        return remembered or "en"
+
+    def recent_sessions(self) -> list[str]:
+        with self._session_lock:
+            return list(self._recent)
+
+    def remember_session(self, session_id: str) -> None:
+        """Memory only: this runs in an unbounded hook and must never do I/O."""
+        if not session_id:
+            return
+        with self._session_lock:
+            self._recent = [item for item in self._recent if item != session_id][-RECENT_SESSIONS:]
+            self._recent.append(session_id)
+            self._recent_dirty = True
+
+    # -- commits ---------------------------------------------------------
+    def _default_committer(self, changes: Mapping[str, str | None], message: str) -> commit.CommitResult:
+        return commit.try_commit(
+            self.skills, changes, message, hermes_home=self.home, on_unsynced=self.remember_unsynced
+        )
+
+    def commit_now(self, changes: Mapping[str, str | None], message: str) -> commit.CommitResult:
+        """Run the committer and normalise what an injected one may return."""
+        result = self._committer(dict(changes), message)
+        if isinstance(result, commit.CommitResult):
+            return result
+        if isinstance(result, str) and result:
+            return commit.CommitResult(sha=result)
+        return commit.CommitResult(error="committer produced no commit id")
+
+    def remember_unsynced(self, paths: list[str]) -> None:
+        with self._session_lock:
+            self._unsynced = sorted({path for path in self._unsynced} | set(paths))
+
+    # -- hooks -----------------------------------------------------------
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
         if not session_id:
             return
@@ -88,6 +152,28 @@ class Skillkeeper:
         self._ensure_upstream_check()
         self._pending_curator.append(dict(payload))
         self._ensure_worker()
+
+    def sample_language(
+        self,
+        *,
+        user_message: Any = "",
+        platform: str = "",
+        parent_session_id: str = "",
+        session_id: str = "",
+    ) -> None:
+        """Remember which language the user writes in (``notify.language = auto``)."""
+        if (platform or "").lower() != "feishu" or parent_session_id:
+            return
+        text = _message_text(user_message).strip()
+        if not text:
+            return
+        detected = langdetect.classify(text)
+        if detected is None:
+            # Chinese with no variant evidence: seed zh-CN once, never override.
+            if self.language_memory.get(session_id) is None and langdetect.has_cjk(text):
+                self.language_memory.observe(session_id, "zh-CN")
+            return
+        self.language_memory.observe(session_id, detected)
 
     # -- upstream seam check --------------------------------------------
     def _ensure_upstream_check(self) -> None:
@@ -121,27 +207,26 @@ class Skillkeeper:
             )
             notified = bool(last.get("notified")) and same_install
             if seams and not notified:
-                chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or self._recent_chat()
+                chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or pipelines.recent_chat(self)
                 if chat_id:
-                    lang = str(config_mod.get(self.cfg, "notify.language", "auto"))
-                    if lang == "auto":
-                        lang = self._language("", data)
-                    self._sender(chat_id, i18n.t("upstream.note", lang, seams=", ".join(seams)))
+                    self._sender(chat_id, i18n.t("upstream.note", self.language(""), seams=", ".join(seams)))
                     notified = True
                 else:
                     LOGGER.info("skillkeeper: upstream seam found but no chat to notify")
-            self.state.update(
-                upstream_check={
-                    "identity": identity,
-                    "seams": seams,
-                    "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                    "notified": notified,
-                }
+            self.state.mutate(
+                lambda stored: stored.update(
+                    upstream_check={
+                        "identity": identity,
+                        "seams": seams,
+                        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                        "notified": notified,
+                    }
+                )
             )
         except Exception as exc:  # noqa: BLE001 - a probe must never disturb the hooks
             LOGGER.warning("skillkeeper: upstream seam check failed: %s", exc)
 
-    # -- worker ---------------------------------------------------------
+    # -- worker ----------------------------------------------------------
     def _ensure_worker(self) -> None:
         if self._worker and self._worker.is_alive():
             return
@@ -159,11 +244,26 @@ class Skillkeeper:
 
     def stop(self) -> None:
         self._stop.set()
+        try:
+            self.flush()
+        except Exception:  # noqa: BLE001 - shutdown must not raise into the host
+            LOGGER.warning("skillkeeper: final flush failed", exc_info=True)
+
+    def flush(self) -> None:
+        """Persist what the hot paths only kept in memory."""
+        self.language_memory.flush()
+        with self._session_lock:
+            if not self._recent_dirty:
+                return
+            recent, self._recent_dirty = list(self._recent[-RECENT_SESSIONS:]), False
+        self.state.mutate(lambda stored: stored.update(recent_sessions=recent))
 
     def poll(self) -> None:
         for payload in list(self._pending_curator):
             self._pending_curator.remove(payload)
             self.run_curator(payload)
+        self.flush()
+        self._retry_unsynced()
         now = self.clock()
         for session_id in self.tracker.ready_sessions():
             started = self._run_started_at.get(session_id, now)
@@ -172,264 +272,62 @@ class Skillkeeper:
                 continue
             self.finish_review(session_id)
 
-    # -- review pipeline ------------------------------------------------
+    def _retry_unsynced(self) -> None:
+        if not self._unsynced:
+            return
+        if self.clock() - self._unsynced_at < RESYNC_INTERVAL:
+            return
+        self._unsynced_at = self.clock()
+        with self._session_lock:
+            pending = list(self._unsynced)
+        failed = commit.sync_index(self.skills, pending)
+        with self._session_lock:
+            self._unsynced = failed
+
+    # -- pipelines (thin, so the public API stays here) -------------------
     def finish_review(self, session_id: str) -> str | None:
-        run = self.tracker.pop(session_id)
-        self._run_started_at.pop(session_id, None)
-        if run is None:
-            return None
-        data = self.state.load()
-        cursor = data.get("last_entry_id")
-        pending_sessions = set(data.get("pending_sessions") or [])
-        entries = ledger.read_entries(self.ledger_path)
-        scoped = ledger.excluding_actions(ledger.by_actor(entries, "curator"), {"archive"})
-        scoped = ledger.with_sessions(scoped, {session_id} | pending_sessions)
-        scoped = ledger.entries_after(scoped, cursor)
-        if not scoped and not run.memory:
-            return None
+        return pipelines.run_review(self, session_id)
 
-        changes = ledger.change_set(scoped, self.skills)
-        message = self._review_message(scoped, changes)
-        commit_sha = None
-        allowed, no_repo = self._commit_allowed()
-        if changes and allowed:
-            commit_sha = self._committer(changes, message)
-
-        analysis = report.analyse(scoped, self.skills, self.home)
-        mode, reason = report.choose_mode(self.cfg, analysis)
-        lang = self._language(session_id, data)
-        auto_note = None
-        if reason != "config":
-            auto_note = i18n.t(
-                "auto.note",
-                lang,
-                mode=mode,
-                files=len(analysis.files),
-                added=analysis.added,
-                removed=analysis.removed,
-            )
-        llm_summary, fallback = (None, "")
-        skeleton = False
-        if mode == "llm" and str(config_mod.get(self.cfg, "content.mode")) != "diff":
-            llm_summary, fallback = self._summarize(analysis, run)
-            if not llm_summary:
-                skeleton = str(config_mod.get(self.cfg, "summary.llm_failure", "digest")) == "skip"
-        carried = sum(
-            1
-            for item in scoped
-            if str((item.get("evidence") or {}).get("session_id") or "") in pending_sessions
-        )
-        text = report.render_review(
-            self.cfg,
-            lang,
-            analysis,
-            memory_items=[{"target": e.target, "text": e.text, "staged": e.staged} for e in run.memory],
-            commit_sha=commit_sha,
-            pending=carried,
-            mode=mode,
-            reason=reason,
-            llm_summary=llm_summary,
-            fallback=fallback,
-            auto_note=auto_note,
-            skeleton=skeleton,
-            no_repo=no_repo and bool(changes),
-        )
-        chat_id = self._chat_resolver(session_id)
-        if chat_id and bool(config_mod.get(self.cfg, "notify.review", True)):
-            self._sender(chat_id, text)
-        elif chat_id:
-            LOGGER.info("skillkeeper: notify.review = false; report not sent")
-        else:
-            LOGGER.info("skillkeeper: no Feishu chat for session %s; report not sent", session_id)
-        self.state.update(
-            last_entry_id=ledger.last_id(scoped) or cursor,
-            last_report={"kind": "review", "text": text, "commit": commit_sha, "session_id": session_id},
-            pending_sessions=[],
-        )
-        return text
-
-    def _review_message(self, entries: list[dict[str, Any]], changes: Mapping[str, str | None]) -> str:
-        skills = sorted({str(entry.get("skill") or "") for entry in entries} - {""})
-        patched = sum(1 for entry in entries if entry.get("action") in {"patch", "edit", "write_file"})
-        created = sum(1 for entry in entries if entry.get("action") == "create")
-        removed = sum(1 for entry in entries if entry.get("action") in {"delete", "remove_file"})
-        parts = [f"{patched} patch" if patched else "", f"{created} new" if created else "",
-                 f"{removed} removed" if removed else ""]
-        summary = ", ".join(part for part in parts if part) or "changes"
-        names = ", ".join(skills[:4]) + ("…" if len(skills) > 4 else "")
-        return f"chore(skills): background review — {summary} ({names})\n\nAuto-committed from .curator_ledger.jsonl ({len(entries)} entries; ledger may include concurrent entries)"
-
-    def _summarize(self, analysis: report.Analysis, run: Any) -> tuple[str | None, str]:
-        if self._llm is None:
-            return None, "llm disabled"
-        prompt = _llm_prompt(analysis, run)
-        timeout = float(config_mod.get(self.cfg, "summary.llm_timeout_seconds", 8.0))
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        future = pool.submit(self._llm, prompt, timeout)
-        try:
-            text = future.result(timeout=timeout)
-        except concurrent.futures.TimeoutError:
-            return None, "timeout"
-        except Exception as exc:  # noqa: BLE001 - any provider failure degrades to digest
-            return None, str(exc)[:80]
-        finally:
-            pool.shutdown(wait=False)
-        return (str(text).strip() or None), ("" if text else "empty response")
-
-    def _commit_allowed(self) -> tuple[bool, bool]:
-        """``(may_commit, skipped_because_not_a_repo)`` for ``git.mode``."""
-        mode = str(config_mod.get(self.cfg, "git.mode", "auto"))
-        if mode == "off":
-            return False, False
-        if mode == "on":
-            return True, False
-        if commit.is_git_repo(self.skills):
-            return True, False
-        LOGGER.info("skillkeeper: %s is not a git repository; reporting without committing", self.skills)
-        return False, True
-
-    def _language(self, session_id: str, data: Mapping[str, Any]) -> str:
-        configured = str(config_mod.get(self.cfg, "notify.language", "auto"))
-        if configured != "auto":
-            return configured
-        remembered = data.get("session_language") or {}
-        return str(remembered.get(session_id) or "en")
-
-    # -- curator pipeline ----------------------------------------------
     def run_curator(self, payload: Mapping[str, Any]) -> str | None:
-        run_dir = payload.get("run_dir") or ""
-        run_json = Path(str(payload.get("run_json_path") or (Path(str(run_dir)) / "run.json")))
-        record: dict[str, Any] = {}
-        try:
-            record = json.loads(run_json.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            LOGGER.warning("skillkeeper: cannot read %s: %s", run_json, exc)
-        counts = dict(record.get("auto_transitions") or {})
-        started = str(record.get("started_at") or "")
-        entries = ledger.read_entries(self.ledger_path)
-        scoped = [entry for entry in entries if entry.get("actor") == "curator"]
-        if started:
-            scoped = [entry for entry in scoped if str(entry.get("ts") or "") >= started]
-        changes = ledger.change_set(scoped, self.skills)
-        state_file = self.skills / ".curator_state"
-        if state_file.exists():
-            changes[".curator_state"] = commit.sha256_file(state_file)
-        commit_sha = None
-        allowed, no_repo = self._commit_allowed()
-        if changes and allowed:
-            commit_sha = self._committer(changes, self._curator_message(counts, record))
-
-        data = self.state.load()
-        previous = dict(data.get("curator_states") or {})
-        current = _skill_states(self.skills)
-        transitions = _transitions(previous, current)
-        lang = str(config_mod.get(self.cfg, "notify.language", "auto"))
-        if lang == "auto":
-            lang = self._language("", data)
-        text = report.render_curator(
-            lang,
-            run_number=len(data.get("curator_runs") or []) + 1,
-            duration=f"{float(record.get('duration_seconds') or 0):.1f}s",
-            counts=counts,
-            transitions=transitions,
-            consolidated=list(record.get("consolidated") or [])[:3],
-            llm_summary=record.get("llm_summary") if record.get("llm_summary") != "skipped (consolidation off)" else None,
-            llm_error=record.get("llm_error"),
-            commit_sha=commit_sha,
-            no_repo=no_repo and bool(changes),
-        )
-        chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or self._recent_chat()
-        if chat_id:
-            if bool(config_mod.get(self.cfg, "notify.curator", True)):
-                self._sender(chat_id, text)
-            else:
-                LOGGER.info("skillkeeper: notify.curator = false; report not sent")
-        self.state.update(
-            curator_states=current,
-            last_report={"kind": "curator", "text": text, "commit": commit_sha},
-        )
-        return text
-
-    def _curator_message(self, counts: Mapping[str, Any], record: Mapping[str, Any]) -> str:
-        stale = counts.get("marked_stale", 0)
-        archived = counts.get("archived", 0)
-        consolidated = len(record.get("consolidated") or [])
-        return (
-            f"chore(curator): {stale} stale, {archived} archived, {consolidated} consolidated\n\n"
-            "Auto-committed from .curator_ledger.jsonl (ledger may include concurrent entries)"
-        )
-
-    def _recent_chat(self) -> str | None:
-        data = self.state.load()
-        for session_id in reversed(list(data.get("recent_sessions") or [])):
-            chat = self._chat_resolver(str(session_id))
-            if chat:
-                return chat
-        return None
-
-    def remember_session(self, session_id: str, language: str = "") -> None:
-        data = self.state.load()
-        recent = [item for item in data.get("recent_sessions") or [] if item != session_id]
-        recent.append(session_id)
-        remembered = dict(data.get("session_language") or {})
-        if language:
-            remembered[session_id] = language
-        self.state.update(recent_sessions=recent[-200:], session_language=dict(list(remembered.items())[-200:]))
+        return pipelines.run_curator(self, payload)
 
     def _defer(self, session_id: str, *, reason: str) -> None:
         LOGGER.warning("skillkeeper: review %s deferred (%s)", session_id, reason)
-        data = self.state.load()
-        pending = list(data.get("pending_sessions") or [])
-        if session_id not in pending:
-            pending.append(session_id)
         self.tracker.pop(session_id)
         self._run_started_at.pop(session_id, None)
-        self.state.update(pending_sessions=pending[-20:])
+
+        def apply(stored: dict[str, Any]) -> None:
+            pending = list(stored.get("pending_sessions") or [])
+            if session_id not in pending:
+                pending.append(session_id)
+            dropped = max(0, len(pending) - pipelines.PENDING_LIMIT)
+            if dropped:
+                LOGGER.warning("skillkeeper: dropping %d pending session(s) over the cap", dropped)
+            stored["pending_sessions"] = pending[-pipelines.PENDING_LIMIT:]
+            stored["pending_dropped"] = dropped
+
+        self.state.mutate(apply)
 
 
-def _skill_states(skills: Path) -> dict[str, str]:
-    """``{skill name: state}`` from ``.usage.json`` (best effort)."""
-    try:
-        data = json.loads((skills / ".usage.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    out: dict[str, str] = {}
-    for name, record in data.items():
-        if isinstance(record, dict) and record.get("state"):
-            out[str(name)] = str(record["state"])
-    return out
-
-
-def _transitions(previous: Mapping[str, str], current: Mapping[str, str]) -> list[str]:
-    changes = []
-    for name, state in current.items():
-        before = previous.get(name)
-        if before and before != state:
-            changes.append(f"{name}: {before}→{state}")
-    for name in previous:
-        if name not in current:
-            changes.append(f"{name}: {previous[name]}→gone")
-    return changes[:6]
-
-
-def _llm_prompt(analysis: report.Analysis, run: Any) -> str:
-    lines = ["Summarize this background review for the user in 2-3 short sentences, Chinese."]
-    for item in analysis.files:
-        lines.append(f"- {item.rel}: +{item.added}/-{item.removed}")
-        for heading in item.headings[:3]:
-            lines.append(f"  · {heading}")
-    for event in run.memory:
-        if not event.staged:
-            lines.append(f"- {event.target} memory: {event.text[:200]}")
-    return "\n".join(lines)
+def _message_text(user_message: Any) -> str:
+    """Flatten whatever Hermes hands ``pre_llm_call`` into text."""
+    if isinstance(user_message, str):
+        return user_message
+    if isinstance(user_message, list):
+        parts: list[str] = []
+        for item in user_message:
+            if isinstance(item, dict):
+                if item.get("type") in (None, "text") and isinstance(item.get("text"), str):
+                    parts.append(item["text"])
+            elif isinstance(item, str):
+                parts.append(item)
+        return "\n".join(parts)
+    return ""
 
 
 # --------------------------------------------------------------------------- #
 # Hermes wiring
 # --------------------------------------------------------------------------- #
-
 def _is_background_review() -> bool:
     try:
         from tools.skill_provenance import is_background_review
@@ -437,6 +335,21 @@ def _is_background_review() -> bool:
         return bool(is_background_review())
     except Exception:  # noqa: BLE001 - running outside Hermes (tests, CLI probes)
         return False
+
+
+def _lifecycle_thread(mode: str, thread: Any) -> tuple[bool, Any]:
+    """``(accept, thread)`` for one ``on_skill_lifecycle`` event.
+
+    ``idle`` mode cannot trust the thread name (an upgrade may rename the review
+    thread), so it accepts every event and detects completion by the quiet gap.
+    Every other mode only accepts the review thread: curator consolidation writes
+    from a differently named thread and belongs to the curator pipeline.
+    """
+    if mode == "idle":
+        return True, None
+    if getattr(thread, "name", "") == LIFECYCLE_THREAD:
+        return True, thread
+    return False, None
 
 
 def _parse_memory(args: Any, result: Any) -> tuple[str, str, bool]:
@@ -507,9 +420,10 @@ def register(ctx: Any) -> None:
     def on_skill_lifecycle(**kwargs: Any) -> None:
         if not _is_background_review():
             return
-        thread = threading.current_thread()
-        if getattr(thread, "name", "") != "bg-review":
-            return  # curator consolidation writer — handled by the curator pipeline
+        mode = str(config_mod.get(runtime.cfg, "completion.mode", "auto"))
+        accept, thread = _lifecycle_thread(mode, threading.current_thread())
+        if not accept:
+            return
         session_id = str(kwargs.get("session_id") or "")
         runtime.remember_session(session_id)
         runtime.on_skill_event(session_id=session_id, thread=thread)
@@ -524,9 +438,21 @@ def register(ctx: Any) -> None:
     def on_post_curator_run(**kwargs: Any) -> None:
         runtime.on_curator_run(kwargs)
 
+    def on_pre_llm_call(**kwargs: Any) -> None:
+        runtime.sample_language(
+            user_message=kwargs.get("user_message", ""),
+            platform=str(kwargs.get("platform") or ""),
+            parent_session_id=str(kwargs.get("parent_session_id") or ""),
+            session_id=str(kwargs.get("session_id") or ""),
+        )
+
     ctx.register_hook("on_skill_lifecycle", on_skill_lifecycle)
     ctx.register_hook("post_tool_call", on_post_tool_call)
     ctx.register_hook("post_curator_run", on_post_curator_run)
+    ctx.register_hook("pre_llm_call", on_pre_llm_call)
+    unload = getattr(ctx, "on_unload", None)
+    if callable(unload):
+        unload(runtime.stop)
 
     try:
         from .commands import make_handler

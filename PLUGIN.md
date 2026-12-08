@@ -7,14 +7,17 @@ Technical companion to [README.md](README.md). Read this before changing behavio
 ```
 __init__.py                  register(ctx) → skillkeeper.bootstrap.register, imported inside the function
 skillkeeper/
-  bootstrap.py               hook wiring, single-flight worker, the two pipelines
+  bootstrap.py               hook wiring, single-flight worker, config reload, language sampling
+  pipelines.py               the two pipelines (review, curator) and the shared commit step
   config.py                  TOML load/merge/validate, commented template
-  ledger.py                  .curator_ledger.jsonl → entries → path set (tombstones)
-  commit.py                  private-index commit engine (blobs, CAS, flock)
+  ledger.py                  .curator_ledger.jsonl → entries → path set (tombstones) + cursor maths
+  commit.py                  private-index commit engine (blobs, CAS, flock, empty-tree guard)
   detect.py                  completion detection: review thread vs quiet gap
   report.py                  analysis, auto decision, digest/diff rendering
   notify.py                  session → chat resolution, Feishu send, redaction
-  state.py                   atomic JSON: cursor, last report, curator snapshot, language
+  state.py                   atomic JSON with an in-process lock + a per-file flock
+  language.py                per-session language memory (written by the worker, never by a hook)
+  langdetect.py + data/      script-level zh/en detection tables
   commands.py                /skillkeeper diff|report|config
   i18n.py + locales/*.json   report copy
 skills/skillkeeper/SKILL.md  read-only skill the agent can load
@@ -32,8 +35,27 @@ Hard rule: **relative imports only**. Hermes loads `__init__.py` with
 | review | `on_skill_lifecycle` (unbounded, inline on the review thread); `post_tool_call(memory)` only as evidence | ledger entries with `actor=curator`, `action!=archive`, `evidence.session_id` in {this session} ∪ pending sessions, after the cursor | the session's Feishu chat |
 | curator | `post_curator_run` (unbounded, callback only enqueues) | all `actor=curator` entries at or after the run's `started_at`, plus `.curator_state` | `notify.force_chat`, else the most recent known Feishu session |
 
-`actor=agent` entries are never committed and never reported. `.curator_ledger.jsonl` is committed
-as a whole file, so it can carry concurrent foreground lines; the report does not show them.
+`actor=agent` entries are never committed and never reported. The ledger file itself is **never**
+committed — it only supplies the bytes (`actor=agent` lines are filtered out before the path set is
+built). Add `.curator_ledger.jsonl` to the skills repository's `.gitignore`.
+
+### The cursor: what a run settles
+
+`state.json` holds one global watermark (`last_entry_id`) and the ids settled ahead of it
+(`settled_ids`, bounded to 500). A run:
+
+1. takes the cursor domain — every `actor=curator` entry, archive included;
+2. keeps the entries **after the watermark that nobody has settled yet**;
+3. filters its own view (review: this session ∪ `pending_sessions`, no `archive`; curator: at or
+   after `started_at`);
+4. commits, reports, then marks **exactly those ids** settled;
+5. advances the watermark only over a *contiguous* run of settled entries, so an entry belonging to
+   a session that has not finished keeps the watermark in place instead of being skipped.
+
+A failed commit settles nothing (the entries stay unsettled and the session joins
+`pending_sessions`), and a commit whose tree equals HEAD settles without creating an empty commit.
+Both pipelines share this bookkeeping, which is what stops the same ledger entry from being
+committed twice.
 
 ### Review sequence
 
@@ -63,8 +85,11 @@ read-tree HEAD (GIT_INDEX_FILE=.git/skillkeeper-index)
 ```
 
 Content comes from the ledger blob whenever the on-disk sha differs, so a foreground edit that lands
-after the review write never enters the review commit. `flock .git/skillkeeper.lock` serialises two
-processes; `try_commit()` logs and returns `None` on any `GitError`/`OSError` (fail-open).
+after the review write never enters the review commit. A tree identical to `HEAD` is **not**
+committed: `commit_changes` returns `CommitResult(sha=None, empty=True)` so the caller can settle the
+entries without adding noise. `flock .git/skillkeeper.lock` serialises two processes and every git
+call has a 30 s timeout; `try_commit()` returns `CommitResult(error=…)` on any `GitError`/`OSError`
+(fail-open). When the post-commit index re-sync fails, the paths are retried by the worker every 30 s.
 
 ## Reports
 
@@ -127,6 +152,9 @@ python scripts/upstream_seams.py --hermes ~/.hermes/hermes-agent
 
 ## Tests
 
-`test_commit.py` (engine), `test_ledger.py`, `test_config.py`, `test_detect.py`, `test_report.py`,
+`test_commit.py` (engine), `test_ledger.py`, `test_cursor.py` (settlement/watermark semantics),
+`test_state.py` (concurrent writers), `test_config.py`, `test_detect.py`, `test_report.py`,
 `test_notify.py`, `test_bootstrap.py`, `test_curator.py`, `test_pending.py`, `test_commands.py`,
-`test_load.py` and `test_load_isolated.py` (loader gate). Run `python -m pytest -q`.
+`test_language.py`, `test_langdetect.py`, `test_locales.py`, `test_hooks.py`,
+`test_review_fixes.py` (A9/A14/A15/S9 regressions), `test_load.py` and `test_load_isolated.py`
+(loader gate). Run `python -m pytest -q`.

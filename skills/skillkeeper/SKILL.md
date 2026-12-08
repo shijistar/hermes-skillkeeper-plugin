@@ -29,5 +29,5 @@ commit needs to be explained.
 
 - Never claim a change exists without checking the commit or the ledger entry.
 - If the report says `auto→digest`, the raw diff is still available — show it on request.
-- The ledger file is committed wholesale, so it may contain foreground entries that the
-  plugin did not commit; do not present those as part of a review.
+- The ledger is never committed; it only supplies the bytes. It may contain foreground
+  (`actor=agent`) entries that the plugin ignored — do not present those as part of a review.

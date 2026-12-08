@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermes-skillkeeper-plugin"
-version = "0.2.0"
+version = "0.3.0"
 description = "Precise ledger-driven auto-commit for the Hermes skills library, plus change reports."
 requires-python = ">=3.11"
 
@@ -15,7 +15,7 @@ requires-python = ">=3.11"
 packages = ["skillkeeper"]
 
 [tool.setuptools.package-data]
-skillkeeper = ["locales/*.json"]
+skillkeeper = ["locales/*.json", "data/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

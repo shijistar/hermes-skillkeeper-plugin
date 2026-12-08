@@ -12,7 +12,10 @@ def _git_show(skills, sha: str, path: str | None) -> str:
     args = ["git", "-C", str(skills), "show", "--stat", "--patch", sha]
     if path:
         args += ["--", path]
-    proc = subprocess.run(args, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    except subprocess.SubprocessError as exc:
+        return f"git show {sha} failed: {exc}"
     if proc.returncode != 0:
         return f"git show {sha} failed: {proc.stderr.strip()[:200]}"
     return proc.stdout
@@ -81,7 +84,7 @@ def handle(runtime: Any, raw_args: str) -> str:
 def usage() -> str:
     return (
         "/skillkeeper diff [last|<sha>|<entry-id>] [--skill <name>]\n"
-        "/skillkeeper report [last]\n"
+        "/skillkeeper report\n"
         "/skillkeeper config"
     )
 
@@ -91,11 +94,14 @@ def render_config(runtime: Any) -> str:
     data = runtime.state.load()
     lines = [
         f"content.mode = {config_mod.get(cfg, 'content.mode')}",
+        f"content.diff.max_lines_per_file = {config_mod.get(cfg, 'content.diff.max_lines_per_file')}",
+        f"content.diff.max_lines_total = {config_mod.get(cfg, 'content.diff.max_lines_total')}",
         f"summary.mode = {config_mod.get(cfg, 'summary.mode')}",
         f"summary.auto.max_files = {config_mod.get(cfg, 'summary.auto.max_files')}",
         f"summary.auto.max_added_lines = {config_mod.get(cfg, 'summary.auto.max_added_lines')}",
         f"summary.auto.max_block_chars = {config_mod.get(cfg, 'summary.auto.max_block_chars')}",
         f"summary.llm_timeout_seconds = {config_mod.get(cfg, 'summary.llm_timeout_seconds')}",
+        f"summary.llm_failure = {config_mod.get(cfg, 'summary.llm_failure')}",
         f"notify.review = {config_mod.get(cfg, 'notify.review')}",
         f"notify.curator = {config_mod.get(cfg, 'notify.curator')}",
         f"notify.include_content = {config_mod.get(cfg, 'notify.include_content')}",
@@ -103,8 +109,12 @@ def render_config(runtime: Any) -> str:
         f"notify.language = {config_mod.get(cfg, 'notify.language')}",
         f"git.mode = {config_mod.get(cfg, 'git.mode')}",
         f"completion.mode = {config_mod.get(cfg, 'completion.mode')}",
-        f"last entry = {data.get('last_entry_id') or 'none'}",
+        f"completion.idle_seconds = {config_mod.get(cfg, 'completion.idle_seconds')}",
+        f"cursor = {data.get('last_entry_id') or 'none'}",
+        f"settled not yet contiguous = {len(data.get('settled_ids') or [])}",
     ]
+    if data.get("pending_sessions"):
+        lines.append(f"pending sessions = {len(data['pending_sessions'])}")
     last = data.get("last_report") or {}
     if last:
         lines.append(f"last report = {last.get('kind')} @ {last.get('commit') or 'no commit'}")
