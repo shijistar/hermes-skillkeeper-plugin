@@ -52,6 +52,32 @@ built). Add `.curator_ledger.jsonl` to the skills repository's `.gitignore`.
 5. advances the watermark only over a *contiguous* run of settled entries, so an entry belonging to
    a session that has not finished keeps the watermark in place instead of being skipped.
 
+### Review sequence
+
+1. Hook fires → `is_background_review()` false → return (foreground edit, out of scope).
+2. Thread name is not `bg-review` → this is the curator's consolidation fork → return; the curator
+   pipeline reports it.
+3. Record the session + the calling thread object, start the single-flight worker.
+4. Worker polls every 200 ms. Completion is `not thread.is_alive()` (thread mode) or a quiet gap of
+   `completion.idle_seconds` (idle mode, used for memory-only reviews where the hook runs on a
+   throwaway worker).
+5. On finish: read the ledger slice, compute the path set, commit the blob bytes, render and send
+   the report, move the cursor.
+6. Past `MAX_WAIT_SECONDS` (15 min) the run is deferred to `pending_sessions` — no message, no
+   commit; the next run of either pipeline sweeps it and the report says how many entries were
+   carried over.
+
+### Ledger sweep (safety net)
+
+Hooks are the fast path, not the only one. `post_tool_call` is a *bounded* hook: Hermes runs it
+on a throwaway worker thread, so a review that edits a skill with `write_file`/`patch` carries no
+review thread to watch, and some review writes raise no lifecycle event at all.
+
+A daemon thread re-reads the ledger every `completion.sweep_seconds` (30 s) and finishes any
+session whose `actor=curator` entries are older than `completion.sweep_grace_seconds` (90 s) and
+still unsettled. Foreground edits (`actor=agent`) are never swept, and entries the curator pass
+owns (no session id) stay with the curator pipeline. Both knobs live in `config.toml`.
+
 The settled-id set is bounded at 2000 ids. If more than that is unsettled at once (many deferred
 sessions plus a large window), the oldest settled ids fall out of the set and their entries are
 delivered again; the empty-tree guard keeps that from becoming an empty commit, but the report can
@@ -68,21 +94,6 @@ A failed commit settles nothing (the entries stay unsettled and the session join
 `pending_sessions`), and a commit whose tree equals HEAD settles without creating an empty commit.
 Both pipelines share this bookkeeping, which is what stops the same ledger entry from being
 committed twice.
-
-### Review sequence
-
-1. Hook fires → `is_background_review()` false → return (foreground edit, out of scope).
-2. Thread name is not `bg-review` → this is the curator's consolidation fork → return; the curator
-   pipeline reports it.
-3. Record the session + the calling thread object, start the single-flight worker.
-4. Worker polls every 200 ms. Completion is `not thread.is_alive()` (thread mode) or a quiet gap of
-   `completion.idle_seconds` (idle mode, used for memory-only reviews where the hook runs on a
-   throwaway worker).
-5. On finish: read the ledger slice, compute the path set, commit the blob bytes, render and send
-   the report, move the cursor.
-6. Past `MAX_WAIT_SECONDS` (15 min) the run is deferred to `pending_sessions` — no message, no
-   commit; the next run of either pipeline sweeps it and the report says how many entries were
-   carried over.
 
 ## Commit engine
 

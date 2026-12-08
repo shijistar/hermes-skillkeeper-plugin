@@ -52,3 +52,14 @@ mode = "auto"
 # thread : review thread only; memory-only runs then wait for the 15-minute cap
 mode = "auto"
 idle_seconds = 20.0
+# Ledger sweep: commits review/curator entries that no hook claimed. Hooks are the fast
+# path; a bounded hook (post_tool_call) runs on a throwaway worker and some review writes
+# never raise a lifecycle event at all. 0 disables the sweep.
+sweep_seconds = 30.0
+# An entry younger than this may still be part of a review that is still writing.
+sweep_grace_seconds = 90.0
+
+[debug]
+# Log every hook the plugin receives (name, is_background_review, thread) — one INFO line
+# per tool call, so turn it off once a hook problem is understood.
+hooks = false

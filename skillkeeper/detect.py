@@ -109,6 +109,11 @@ class CompletionTracker:
         with self._lock:
             return [session_id for session_id, run in self._runs.items() if self._is_ready_locked(run)]
 
+    def has(self, session_id: str) -> bool:
+        """True while a review for this session is still being tracked."""
+        with self._lock:
+            return session_id in self._runs
+
     def pop(self, session_id: str) -> Run | None:
         with self._lock:
             return self._runs.pop(session_id, None)

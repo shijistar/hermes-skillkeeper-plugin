@@ -30,8 +30,19 @@ DEFAULTS: dict[str, Any] = {
         "include_content": True,
         "language": "auto",  # auto | en | zh-CN | zh-TW | zh-HK
     },
-    "git": {"mode": "auto"},  # auto | on | off — auto skips committing when skills is not a repo
-    "completion": {"mode": "auto", "idle_seconds": 20.0},  # auto | thread | idle
+    "git": {"mode": "auto"},
+    # Turn on to log every hook the plugin sees (which hook, whether Hermes thinks it is
+    # inside a background review, the thread name). Costs one INFO line per tool call.
+    "debug": {"hooks": False},  # auto | on | off — auto skips committing when skills is not a repo
+    # auto | thread | idle
+    "completion": {
+        "mode": "auto",
+        "idle_seconds": 20.0,
+        # Ledger sweep: a safety net for reviews whose hooks never reached the plugin
+        # (bounded hooks run on a throwaway worker thread). 0 disables the sweep.
+        "sweep_seconds": 30.0,
+        "sweep_grace_seconds": 90.0,
+    },
 }
 
 _CONTENT_MODES = {"diff", "summary"}

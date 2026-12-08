@@ -20,6 +20,7 @@ from . import (
     i18n,
     langdetect,
     language as language_mod,
+    ledger,
     notify,
     pipelines,
     upstream,
@@ -75,6 +76,8 @@ class Skillkeeper:
         self._run_started_at: dict[str, float] = {}
         self._upstream_lock = threading.Lock()
         self._upstream_started = False
+        self._sweeper: threading.Thread | None = None
+        self._ledger_seen: tuple[int, int] | None = None
         self._session_lock = threading.Lock()
         self._recent: list[str] = list(self.state.load().get("recent_sessions") or [])
         self._recent_dirty = False
@@ -186,6 +189,71 @@ class Skillkeeper:
             return
         self.remember_session(session_id)
         self.on_skill_event(session_id=session_id, thread=thread)
+
+    # -- ledger sweep ------------------------------------------------------
+    def start_sweeper(self) -> None:
+        """Start the one safety net thread (idempotent)."""
+        interval = float(config_mod.get(self.cfg, "completion.sweep_seconds", 30.0) or 0)
+        if interval <= 0 or self._closed or self._sweeper is not None:
+            return
+        self._sweeper = threading.Thread(
+            target=self._sweep_loop, args=(interval,), name="skillkeeper-sweep", daemon=True
+        )
+        self._sweeper.start()
+
+    def _sweep_loop(self, interval: float) -> None:
+        while not self._stop.wait(interval):
+            try:
+                self.sweep()
+            except Exception:  # noqa: BLE001 - the net must never take the process down
+                LOGGER.exception("skillkeeper: ledger sweep failed")
+
+    def sweep(self) -> None:
+        """Commit review/curator entries no hook claimed.
+
+        Hooks are the fast path, but ``post_tool_call`` is a *bounded* hook: Hermes runs it
+        on a throwaway worker thread with no review thread to watch, and some review writes
+        never raise a lifecycle event at all. The ledger is the record of what was written,
+        so this re-reads it and finishes any session whose entries are older than the grace
+        period and still unsettled.
+        """
+        if self._closed:
+            return
+        try:
+            stat = self.ledger_path.stat()
+        except OSError:
+            return
+        key = (stat.st_mtime_ns, stat.st_size)
+        if key == self._ledger_seen:
+            return  # nothing appended since the last sweep
+        self._ledger_seen = key
+
+        data = self.state.load()
+        settled = {str(item) for item in data.get("settled_ids") or []}
+        grace = float(config_mod.get(self.cfg, "completion.sweep_grace_seconds", 90.0))
+        now = time.time()
+        candidates: dict[str, float] = {}
+        for entry in ledger.read_entries(self.ledger_path):
+            if str(entry.get("actor") or "") != "curator":
+                continue  # foreground edits (actor=agent) are never swept
+            if str(entry.get("id") or "") in settled:
+                continue
+            if str(entry.get("action") or "") in pipelines._ARCHIVE_ACTIONS:
+                continue  # the curator's own window owns archives
+            ts = pipelines._parse_ts(entry.get("ts"))
+            if ts is None or now - ts.timestamp() < grace:
+                continue  # still being written
+            session_id = str((entry.get("evidence") or {}).get("session_id") or "")
+            if not session_id or self.tracker.has(session_id):
+                continue  # no session (curator pass) or a hook is already tracking it
+            candidates[session_id] = min(ts.timestamp(), candidates.get(session_id, ts.timestamp()))
+        for session_id in sorted(candidates, key=lambda item: candidates[item]):
+            if self._closed:
+                return
+            LOGGER.info("skillkeeper: sweep is finishing session %s", session_id)
+            self.tracker.on_skill(session_id, None)  # idle-mode run, no thread to watch
+            self._run_started_at.setdefault(session_id, self.clock())
+            self.finish_review(session_id)
 
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
         if self._closed or payload.get("dry_run"):
@@ -505,7 +573,21 @@ def register(ctx: Any) -> None:
     else:
         LOGGER.info("skillkeeper: registered (provenance seam ok)")
 
+    def trace(hook: str, **extra: Any) -> None:
+        """`debug.hooks = true` in config.toml: what Hermes actually hands the plugin."""
+        try:
+            if not bool(config_mod.get(runtime.cfg, "debug.hooks", False)):
+                return
+        except Exception:  # noqa: BLE001
+            return
+        detail = " ".join(f"{key}={value}" for key, value in extra.items())
+        LOGGER.info(
+            "skillkeeper-hook %s background=%s thread=%s %s",
+            hook, _is_background_review(), threading.current_thread().name, detail,
+        )
+
     def on_skill_lifecycle(**kwargs: Any) -> None:
+        trace("on_skill_lifecycle", action=kwargs.get("action"), session=kwargs.get("session_id"))
         if not _is_background_review():
             return
         mode = str(config_mod.get(runtime.cfg, "completion.mode", "auto"))
@@ -517,6 +599,8 @@ def register(ctx: Any) -> None:
         runtime.on_skill_event(session_id=session_id, thread=thread)
 
     def on_post_tool_call(**kwargs: Any) -> None:
+        if kwargs.get("tool_name") in {"memory", *_FILE_TOOLS}:
+            trace("post_tool_call", tool=kwargs.get("tool_name"), session=kwargs.get("session_id"))
         if not _is_background_review():
             return
         session_id = str(kwargs.get("session_id") or "")
@@ -527,18 +611,18 @@ def register(ctx: Any) -> None:
             return
         if tool not in _FILE_TOOLS:
             return
-        mode = str(config_mod.get(runtime.cfg, "completion.mode", "auto"))
-        accept, thread = _lifecycle_thread(mode, threading.current_thread())
-        if not accept:
-            return
+        # This hook is bounded: Hermes runs it on a throwaway worker, so the current thread
+        # says nothing about the review. Silent events only, the idle gap decides completion.
         runtime.on_file_edit(
-            session_id=session_id, thread=thread, path=_tool_path(kwargs.get("args"))
+            session_id=session_id, thread=None, path=_tool_path(kwargs.get("args"))
         )
 
     def on_post_curator_run(**kwargs: Any) -> None:
+        trace("post_curator_run", dry_run=kwargs.get("dry_run"))
         runtime.on_curator_run(kwargs)
 
     def on_pre_llm_call(**kwargs: Any) -> None:
+        trace("pre_llm_call", session=kwargs.get("session_id"))
         runtime.sample_language(
             user_message=kwargs.get("user_message", ""),
             platform=str(kwargs.get("platform") or ""),
@@ -553,6 +637,12 @@ def register(ctx: Any) -> None:
     unload = getattr(ctx, "on_unload", None)
     if callable(unload):
         unload(runtime.stop)
+
+    # Safety net for the reviews whose hooks never reach us (see Skillkeeper.sweep).
+    try:
+        runtime.start_sweeper()
+    except Exception:  # noqa: BLE001
+        LOGGER.warning("skillkeeper: ledger sweep could not start", exc_info=True)
 
     try:
         from .commands import make_handler
