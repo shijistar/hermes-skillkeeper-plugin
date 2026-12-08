@@ -58,6 +58,12 @@ delivered again; the empty-tree guard keeps that from becoming an empty commit, 
 list them twice. A ledger that gets rotated under the plugin keeps the watermark where it is: the
 cursor is never guessed forward.
 
+A fresh state file next to an old ledger (the plugin installed later, or `plugin-data` deleted) sees
+every historical entry as unsettled: the watermark stays at `none`, each run re-scans the whole
+ledger, and `settled_ids` grows until the 2000 cap. Commits are correct — only entries a run actually
+carries are committed — but the state file is larger than it needs to be. Rewriting `state.json` by
+hand to add `cursor_semantic = "v2"` and the newest ledger id as `last_entry_id` settles it in place.
+
 A failed commit settles nothing (the entries stay unsettled and the session joins
 `pending_sessions`), and a commit whose tree equals HEAD settles without creating an empty commit.
 Both pipelines share this bookkeeping, which is what stops the same ledger entry from being
