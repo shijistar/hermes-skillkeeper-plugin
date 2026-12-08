@@ -21,6 +21,7 @@ from . import (
     langdetect,
     language as language_mod,
     ledger,
+    sweep as sweep_mod,
     notify,
     pipelines,
     upstream,
@@ -192,69 +193,10 @@ class Skillkeeper:
 
     # -- ledger sweep ------------------------------------------------------
     def start_sweeper(self) -> None:
-        """Start the one safety net thread (idempotent)."""
-        interval = float(config_mod.get(self.cfg, "completion.sweep_seconds", 30.0) or 0)
-        if interval <= 0 or self._closed or self._sweeper is not None:
-            return
-        self._sweeper = threading.Thread(
-            target=self._sweep_loop, args=(interval,), name="skillkeeper-sweep", daemon=True
-        )
-        self._sweeper.start()
-
-    def _sweep_loop(self, interval: float) -> None:
-        while not self._stop.wait(interval):
-            try:
-                self.sweep()
-            except Exception:  # noqa: BLE001 - the net must never take the process down
-                LOGGER.exception("skillkeeper: ledger sweep failed")
+        sweep_mod.start(self)
 
     def sweep(self) -> None:
-        """Commit review/curator entries no hook claimed.
-
-        Hooks are the fast path, but ``post_tool_call`` is a *bounded* hook: Hermes runs it
-        on a throwaway worker thread with no review thread to watch, and some review writes
-        never raise a lifecycle event at all. The ledger is the record of what was written,
-        so this re-reads it and finishes any session whose entries are older than the grace
-        period and still unsettled.
-        """
-        if self._closed:
-            return
-        try:
-            stat = self.ledger_path.stat()
-        except OSError:
-            return
-        # No "unchanged file" shortcut: an entry appended during the last tick is younger
-        # than the grace period and only becomes eligible later, with the file untouched.
-        self._ledger_seen = (stat.st_mtime_ns, stat.st_size)
-
-        data = self.state.load()
-        settled = {str(item) for item in data.get("settled_ids") or []}
-        grace = float(config_mod.get(self.cfg, "completion.sweep_grace_seconds", 90.0))
-        max_age = float(config_mod.get(self.cfg, "completion.sweep_max_age_seconds", 3600.0))
-        now = time.time()
-        candidates: dict[str, float] = {}
-        for entry in ledger.read_entries(self.ledger_path):
-            if str(entry.get("actor") or "") != "curator":
-                continue  # foreground edits (actor=agent) are never swept
-            if str(entry.get("id") or "") in settled:
-                continue
-            if str(entry.get("action") or "") in pipelines._ARCHIVE_ACTIONS:
-                continue  # the curator's own window owns archives
-            ts = pipelines._parse_ts(entry.get("ts"))
-            age = now - ts.timestamp() if ts is not None else -1.0
-            if age < grace or age > max_age:
-                continue  # still being written, or old enough that a hook problem is moot
-            session_id = str((entry.get("evidence") or {}).get("session_id") or "")
-            if not session_id or self.tracker.has(session_id):
-                continue  # no session (curator pass) or a hook is already tracking it
-            candidates[session_id] = min(ts.timestamp(), candidates.get(session_id, ts.timestamp()))
-        for session_id in sorted(candidates, key=lambda item: candidates[item]):
-            if self._closed:
-                return
-            LOGGER.info("skillkeeper: sweep is finishing session %s", session_id)
-            self.tracker.on_skill(session_id, None)  # idle-mode run, no thread to watch
-            self._run_started_at.setdefault(session_id, self.clock())
-            self.finish_review(session_id)
+        sweep_mod.sweep(self)
 
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
         if self._closed or payload.get("dry_run"):
