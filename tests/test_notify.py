@@ -49,8 +49,22 @@ def test_credentials_come_from_env_or_dotenv(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.delenv("FEISHU_DOMAIN", raising=False)
     assert notify.feishu_credentials(tmp_path) == ("cli_from_file", "secret_from_file", "feishu")
 
+    # The profile .env still wins: a multiplexed gateway exports the *root* app in the
+    # environment, and that app is not in this profile's chats (Feishu 230002).
     monkeypatch.setenv("FEISHU_APP_ID", "cli_from_env")
-    assert notify.feishu_credentials(tmp_path)[0] == "cli_from_env"
+    assert notify.feishu_credentials(tmp_path)[0] == "cli_from_file"
+
+
+def test_credentials_fall_back_to_the_root_dotenv_then_the_environment(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "profiles" / "coder"
+    profile.mkdir(parents=True)
+    (tmp_path / ".env").write_text("FEISHU_APP_ID=cli_root\nFEISHU_APP_SECRET=sec_root\n", encoding="utf-8")
+    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
+    assert notify.feishu_credentials(profile)[0] == "cli_root"
+
+    (tmp_path / ".env").unlink()
+    monkeypatch.setenv("FEISHU_APP_ID", "cli_env")
+    assert notify.feishu_credentials(profile)[0] == "cli_env"
 
 
 def test_send_text_posts_and_redacts(tmp_path: Path, monkeypatch) -> None:

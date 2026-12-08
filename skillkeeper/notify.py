@@ -93,14 +93,26 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def feishu_credentials(home: Path | str) -> tuple[str, str, str]:
-    """``(app_id, app_secret, domain)`` — environment wins over the profile ``.env``."""
+    """``(app_id, app_secret, domain)`` for this profile.
+
+    The profile ``.env`` wins. A multiplexed gateway inherits the *root* ``FEISHU_APP_ID`` in
+    ``os.environ``, and that app is not a member of the per-profile chats: posting with it
+    fails with ``230002 Bot/User can NOT be out of the chat`` even though the chat id is
+    right. Only when no ``.env`` names an app do we fall back to the environment.
+    """
     home = Path(home)
-    file_values = read_env_file(home / ".env") if (home / ".env").exists() else {}
-    if not file_values:
-        file_values = read_env_file(home.parent / ".env")
-    app_id = os.environ.get("FEISHU_APP_ID") or file_values.get("FEISHU_APP_ID", "")
-    secret = os.environ.get("FEISHU_APP_SECRET") or file_values.get("FEISHU_APP_SECRET", "")
-    domain = os.environ.get("FEISHU_DOMAIN") or file_values.get("FEISHU_DOMAIN", "feishu")
+    file_values: dict[str, str] = {}
+    # <profile>/.env, then the Hermes root .env (<root>/.env), whichever names an app.
+    for candidate in (home / ".env", home.parent / ".env", home.parent.parent / ".env"):
+        if not candidate.exists():
+            continue
+        values = read_env_file(candidate)
+        if values.get("FEISHU_APP_ID"):
+            file_values = values
+            break
+    app_id = file_values.get("FEISHU_APP_ID") or os.environ.get("FEISHU_APP_ID", "")
+    secret = file_values.get("FEISHU_APP_SECRET") or os.environ.get("FEISHU_APP_SECRET", "")
+    domain = file_values.get("FEISHU_DOMAIN") or os.environ.get("FEISHU_DOMAIN", "feishu")
     return app_id, secret, domain
 
 
@@ -191,7 +203,10 @@ def send_text(
     except urllib.error.HTTPError as exc:
         code, msg = _http_detail(exc)
         if code not in _RETRY_CODES:
-            LOGGER.warning("skillkeeper: send failed: HTTP %s code=%s msg=%s", exc.code, code, msg)
+            LOGGER.warning(
+                "skillkeeper: send failed: chat=%s app=%s HTTP %s code=%s msg=%s",
+                chat_id, feishu_credentials(home)[0][:12], exc.code, code, msg,
+            )
             return None
         time.sleep(2.0)
         try:
