@@ -100,7 +100,17 @@ class LanguageMemory:
             self._entries = fresh
             self._dirty = False
         try:
-            self._store.mutate(lambda data: data.update({STATE_KEY: fresh}))
+            def merge(data: dict[str, Any]) -> None:
+                # Another Hermes process may have learned a language since we loaded;
+                # merge per session and keep the newer sample.
+                current = dict(data.get(STATE_KEY) or {})
+                for key, value in fresh.items():
+                    old = current.get(key)
+                    if not isinstance(old, dict) or float(value.get("ts", 0)) >= float(old.get("ts", 0)):
+                        current[key] = value
+                data[STATE_KEY] = current
+
+            self._store.mutate(merge)
             return True
         except Exception:  # noqa: BLE001 - a language hint must never break anything
             LOGGER.warning("skillkeeper: cannot persist language memory", exc_info=True)

@@ -85,3 +85,13 @@ def test_sampling_does_not_write_state_until_the_worker_flushes(tmp_path: Path) 
 
     runtime.flush()
     assert runtime.state.load()["langs"]
+
+
+def test_unsynced_index_paths_survive_a_restart(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    runtime.remember_unsynced(["demo/a.md", "demo/b.md"])
+
+    assert runtime.state.load()["unsynced_paths"] == ["demo/a.md", "demo/b.md"]
+
+    restarted = make_runtime(tmp_path)  # same home and plugin dir
+    assert restarted.state.load()["unsynced_paths"] == ["demo/a.md", "demo/b.md"]

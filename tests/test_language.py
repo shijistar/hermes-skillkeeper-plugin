@@ -68,3 +68,17 @@ def test_memory_survives_a_restart(tmp_path: Path) -> None:
     memory.flush()
     restarted = LanguageMemory(store, clock=clock)
     assert restarted.get("s1") == "zh-HK"
+
+
+def test_two_processes_merge_instead_of_overwriting(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "state.json")
+    first = LanguageMemory(store)
+    second = LanguageMemory(store)
+
+    first.observe("s1", "zh-CN")
+    first.flush()
+    second.observe("s2", "zh-TW")
+    second.flush()
+
+    saved = store.load()["langs"]
+    assert "lang:session:s1" in saved and "lang:session:s2" in saved

@@ -52,6 +52,12 @@ built). Add `.curator_ledger.jsonl` to the skills repository's `.gitignore`.
 5. advances the watermark only over a *contiguous* run of settled entries, so an entry belonging to
    a session that has not finished keeps the watermark in place instead of being skipped.
 
+The settled-id set is bounded at 2000 ids. If more than that is unsettled at once (many deferred
+sessions plus a large window), the oldest settled ids fall out of the set and their entries are
+delivered again; the empty-tree guard keeps that from becoming an empty commit, but the report can
+list them twice. A ledger that gets rotated under the plugin keeps the watermark where it is: the
+cursor is never guessed forward.
+
 A failed commit settles nothing (the entries stay unsettled and the session joins
 `pending_sessions`), and a commit whose tree equals HEAD settles without creating an empty commit.
 Both pipelines share this bookkeeping, which is what stops the same ledger entry from being

@@ -66,7 +66,6 @@ class Skillkeeper:
         self._session_lock = threading.Lock()
         self._recent: list[str] = list(self.state.load().get("recent_sessions") or [])
         self._recent_dirty = False
-        self._unsynced: list[str] = []
         self._unsynced_at = 0.0
 
     # -- configuration ---------------------------------------------------
@@ -88,7 +87,7 @@ class Skillkeeper:
         if self.tracker.idle_seconds != idle:
             self.tracker.set_idle_seconds(idle)
 
-    def language(self, session_id: str, data: Mapping[str, Any] | None = None) -> str:
+    def language(self, session_id: str) -> str:
         configured = str(config_mod.get(self.cfg, "notify.language", "auto"))
         if configured != "auto":
             return configured
@@ -124,8 +123,17 @@ class Skillkeeper:
         return commit.CommitResult(error="committer produced no commit id")
 
     def remember_unsynced(self, paths: list[str]) -> None:
-        with self._session_lock:
-            self._unsynced = sorted({path for path in self._unsynced} | set(paths))
+        """Persist the paths whose index entry could not be re-synced after a commit.
+
+        In state, not memory: a gateway restart between the commit and the next run
+        would otherwise leave a stale real index that nobody retries.
+        """
+        wanted = {str(path) for path in paths}
+        self.state.mutate(
+            lambda data: data.update(
+                unsynced_paths=sorted({str(p) for p in data.get("unsynced_paths") or []} | wanted)
+            )
+        )
 
     # -- hooks -----------------------------------------------------------
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
@@ -273,16 +281,16 @@ class Skillkeeper:
             self.finish_review(session_id)
 
     def _retry_unsynced(self) -> None:
-        if not self._unsynced:
-            return
+        # Throttled before the read, so an idle worker does not touch the state file
+        # every 200 ms.
         if self.clock() - self._unsynced_at < RESYNC_INTERVAL:
             return
         self._unsynced_at = self.clock()
-        with self._session_lock:
-            pending = list(self._unsynced)
+        pending = [str(path) for path in self.state.load().get("unsynced_paths") or []]
+        if not pending:
+            return
         failed = commit.sync_index(self.skills, pending)
-        with self._session_lock:
-            self._unsynced = failed
+        self.state.mutate(lambda data: data.update(unsynced_paths=failed))
 
     # -- pipelines (thin, so the public API stays here) -------------------
     def finish_review(self, session_id: str) -> str | None:

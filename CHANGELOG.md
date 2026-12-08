@@ -9,6 +9,16 @@ Version lives in `plugin.yaml`; entries are dated.
   nothing. Fixes the cross-session replay that produced empty commits, duplicate reports and a
   watermark that walked backwards, and stops the review and curator pipelines from committing the
   same entry twice.
+- A successful run clears only the debt it handled: a concurrent Hermes process may defer sessions
+  or record `curator_retry` ids after this run read the state, and those are merged instead of
+  wiped (their entries would otherwise never be committed).
+- The cursor migration (0.2.x state) now keeps legacy `pending_sessions` debt unsettled, so those
+  entries are still carried and committed after an upgrade.
+- Language memory merges per session across processes instead of overwriting the whole `langs` key.
+- The post-commit index re-sync debt lives in `state.json` (`unsynced_paths`), so a gateway restart
+  between the commit and the next run no longer leaves a stale index entry behind.
+- Build artefacts (`build/`, `*.egg-info/`) are untracked and `.gitignore`d; they had been committed
+  by mistake and drifted from the source.
 - A commit whose tree equals `HEAD` is no longer created (it settles the entries instead).
 - `StateStore` serialises its writers: an in-process `RLock` plus an advisory `flock`, so a second
   Hermes process cannot lose fields. `remember_session` and the language sampler now only touch

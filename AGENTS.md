@@ -115,7 +115,9 @@ hermes -p <profile> plugins enable skillkeeper
    by one shared watermark plus a bounded settled-id set (`ledger.settle` / `advance_cursor`): a run
    settles only what it actually handled, the watermark stops at the first unsettled entry, and a
    failed commit settles nothing. Never write `last_entry_id` from a run's own last id — that is the
-   cross-session replay bug.
+   cross-session replay bug. Equally: a run clears only the debt it handled (the pending sessions and
+   retry ids inside its own slice) — a concurrent process may have deferred more after this run read
+   the state, and wiping that silently orphans the commit.
 6. **Foreground edits are out of scope.** `actor=agent` ledger entries are neither committed nor
    reported; they stay in the working tree for the agent to commit itself.
 7. **No upstream changes.** The plugin only uses public hooks and `ctx`. `tools.skill_provenance` and

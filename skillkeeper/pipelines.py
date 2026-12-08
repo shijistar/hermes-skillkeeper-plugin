@@ -110,8 +110,21 @@ def cursor_state(
         return (str(data.get("last_entry_id") or "") or None), list(data.get("settled_ids") or [])
 
     legacy = "last_entry_id" in data
-    cursor, settled = (ledger.last_id(domain), []) if legacy else (None, [])
+    cursor: str | None = None
+    settled: list[str] = []
     if legacy:
+        # History counts as settled, except the sessions a 0.2.x run had deferred:
+        # those entries were never committed and must still be carried.
+        owed = {str(item) for item in data.get("pending_sessions") or []}
+        if owed:
+            settled = [
+                str(entry.get("id"))
+                for entry in domain
+                if str((entry.get("evidence") or {}).get("session_id") or "") not in owed
+            ]
+            cursor = None
+        else:
+            cursor, settled = ledger.last_id(domain), []
         LOGGER.info("skillkeeper: migrating to cursor v2; existing history counts as settled")
     runtime.state.mutate(
         lambda stored: stored.update(
@@ -229,7 +242,7 @@ def run_review(runtime: Any, session_id: str) -> str | None:
 
     analysis = report.analyse(scoped, runtime.skills, runtime.home)
     mode, reason = report.choose_mode(runtime.cfg, analysis)
-    lang = runtime.language(session_id, data)
+    lang = runtime.language(session_id)
     auto_note = None
     if reason != "config":
         auto_note = i18n.t(
@@ -272,6 +285,9 @@ def run_review(runtime: Any, session_id: str) -> str | None:
 
     settled_ok = not changes or not allowed or result.ok
     handled = ledger.ids_of(scoped)
+    handled_sessions = {
+        str((entry.get("evidence") or {}).get("session_id") or "") for entry in scoped
+    }
     base: dict[str, Any] = {
         "last_report": {"kind": "review", "text": text, "commit": result.sha, "session_id": session_id},
         "pending_dropped": 0,  # shown once, in the report above
@@ -280,13 +296,19 @@ def run_review(runtime: Any, session_id: str) -> str | None:
 
     def apply(stored: dict[str, Any]) -> None:
         # Recompute from the state that is on disk *now*: another process may have
-        # settled its own entries since this run read the file.
+        # settled its own entries, or deferred a session, since this run read the file.
         if settled_ok:
             merged = ledger.settle(list(stored.get("settled_ids") or []), handled)
             new_cursor, remaining = ledger.advance_cursor(
                 cursor_view, str(stored.get("last_entry_id") or "") or None, merged
             )
-            stored.update(last_entry_id=new_cursor, settled_ids=remaining, pending_sessions=[])
+            # Clear only the sessions this run actually carried: anything another
+            # process deferred in the meantime is still owed.
+            pending_now = [str(item) for item in stored.get("pending_sessions") or []]
+            kept_pending = [item for item in pending_now if item not in handled_sessions]
+            stored.update(
+                last_entry_id=new_cursor, settled_ids=remaining, pending_sessions=kept_pending
+            )
         else:
             kept = [item for item in stored.get("pending_sessions") or [] if item != session_id]
             kept.append(session_id)
@@ -362,12 +384,15 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
     if changes and allowed:
         result = runtime.commit_now(changes, _curator_message(counts, record))
 
-    previous = dict(data.get("curator_states") or {})
+    # Re-read after the commit: another process may have finished a curator run while
+    # this one was committing, and the run number must not go backwards.
+    fresh = runtime.state.load()
+    previous = dict(fresh.get("curator_states") or {})
     current = _skill_states(runtime.skills)
     transitions = _transitions(previous, current)
     sessions = runtime.recent_sessions()
-    lang = runtime.language(sessions[-1] if sessions else "", data)
-    run_number = int(_as_number(data.get("curator_run_count"))) + 1
+    lang = runtime.language(sessions[-1] if sessions else "")
+    run_number = int(_as_number(fresh.get("curator_run_count"))) + 1
     text = report.render_curator(
         lang,
         run_number=run_number,
@@ -402,13 +427,18 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
         # Recompute against the on-disk state, and never wipe what an earlier failed
         # run still owes when this run had no window to look at.
         retry_now = {str(item) for item in stored.get("curator_retry") or []}
+        updates["curator_run_count"] = max(int(_as_number(stored.get("curator_run_count"))) + 1, run_number)
         if committed:
             merged = ledger.settle(list(stored.get("settled_ids") or []), handled)
             new_cursor, remaining = ledger.advance_cursor(
                 cursor_view, str(stored.get("last_entry_id") or "") or None, merged
             )
             stored.update(last_entry_id=new_cursor, settled_ids=remaining)
-            stored["curator_retry"] = sorted(retry_now) if window_unknown else []
+            # Same rule as the review pipeline: a debt another process recorded after
+            # we read the state is not ours to clear. With no window this run
+            # considered nothing at all.
+            done = set(handled)
+            stored["curator_retry"] = sorted(item for item in retry_now if item not in done)
             stored.update(updates)
         else:
             stored["curator_retry"] = ledger.settle(sorted(retry_now), handled)

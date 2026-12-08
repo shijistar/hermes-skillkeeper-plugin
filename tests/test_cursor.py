@@ -204,6 +204,48 @@ def test_a_concurrent_writer_does_not_lose_settled_ids(tmp_path: Path) -> None:
     assert "e1" in settled or runtime.state.load()["last_entry_id"] == "e1"
 
 
+def test_a_concurrent_deferral_is_not_cleared_by_our_success(tmp_path: Path) -> None:
+    """Another process may defer a session between our read and our write."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    a = str(skills / "demo" / "a.md")
+    write_ledger(skills / ".curator_ledger.jsonl", [entry("e1", a, None, "sha-a1", session="A")])
+
+    real = runtime.state.mutate
+
+    def racing(apply):
+        real(lambda data: data.update(pending_sessions=["X"]))
+        return real(apply)
+
+    runtime.state.mutate = racing
+    runtime.tracker.on_skill("A", None)
+    assert runtime.finish_review("A")
+
+    assert runtime.state.load()["pending_sessions"] == ["X"]
+
+
+def test_migration_keeps_a_legacy_deferral(tmp_path: Path) -> None:
+    """A 0.2.x pending session is debt, not history: migrating must not settle it."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    a = str(skills / "demo" / "a.md")
+    b = str(skills / "demo" / "b.md")
+    write_ledger(
+        skills / ".curator_ledger.jsonl",
+        [entry("e1", a, None, "sha-a1", session="A"), entry("e2", b, None, "sha-b1", session="B")],
+    )
+    runtime.state.update(last_entry_id="e2", pending_sessions=["B"])  # 0.2.x shape
+
+    # The next review carries the deferred session, whichever session triggers it.
+    runtime.tracker.on_skill("A", None)
+    assert runtime.finish_review("A")
+
+    assert commits == [{"demo/b.md": "sha-b1"}]
+    state = runtime.state.load()
+    assert state["pending_sessions"] == []
+    assert state["last_entry_id"] == "e2"
+
+
 def test_legacy_cursor_is_migrated_without_replay(tmp_path: Path) -> None:
     """A 0.2.x watermark can be anywhere: existing history must not be re-committed."""
     commits: list[dict] = []

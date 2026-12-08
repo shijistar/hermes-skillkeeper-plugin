@@ -86,7 +86,8 @@ def test_curator_retries_a_failed_commit_after_the_window_moves(tmp_path: Path) 
     second = tmp_path / "run2"
     second.mkdir()
     (second / "run.json").write_text(
-        json.dumps({"started_at": "2026-12-07T00:00:00+00:00"}), encoding="utf-8"
+        # Strictly after the entry's ts, so only the retry set can still carry it.
+        json.dumps({"started_at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8"
     )
     runtime.run_curator({"run_dir": str(second)})
 
@@ -133,3 +134,26 @@ def test_missing_blob_is_reported_as_unreadable(repo: Path, home: Path) -> None:
         analysis,
     )
     assert "content unavailable" in text
+
+
+def test_a_concurrent_curator_retry_is_not_cleared_by_our_success(tmp_path: Path) -> None:
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    a = str(skills / "demo" / "a.md")
+    write_ledger(skills / ".curator_ledger.jsonl", [entry("e1", a, None, "sha-a1", session="A")])
+
+    real = runtime.state.mutate
+
+    def racing(apply):
+        real(lambda data: data.update(curator_retry=["e9"]))
+        return real(apply)
+
+    runtime.state.mutate = racing
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text(
+        json.dumps({"started_at": "2026-12-05T00:00:00+00:00"}), encoding="utf-8"
+    )
+    runtime.run_curator({"run_dir": str(run_dir)})
+
+    assert runtime.state.load()["curator_retry"] == ["e9"]

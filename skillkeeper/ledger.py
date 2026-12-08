@@ -121,7 +121,7 @@ def ids_of(entries: Iterable[dict[str, Any]]) -> list[str]:
     return [str(entry.get("id") or "") for entry in entries if entry.get("id")]
 
 
-MAX_SETTLED = 500
+MAX_SETTLED = 2000
 
 
 def settle(settled: Iterable[str], new_ids: Iterable[str]) -> list[str]:
