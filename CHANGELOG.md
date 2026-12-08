@@ -16,6 +16,8 @@ Version lives in `plugin.yaml`; entries are dated.
   over from a timed-out run, as the plan requires.
 - `post-install.sh` enables the plugin instead of asking for a gateway restart.
 - `/skillkeeper diff <sha>` accepts a full 40-character commit id.
+- `docs/upstream-hooks.md` records the upstream-hook design (Plan A) and
+  `scripts/upstream_seams.py` checks an installed Hermes for it after an upgrade.
 
 ## 2026-12-07
 

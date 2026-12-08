@@ -95,7 +95,8 @@ auto→digest (2 files, +24/-2)
   the foreground agent. Skill files themselves are never mixed.
 - Two reviews in the same skills repo at the same time are reported as one message.
 - The completion detection relies on the `bg-review` thread name; if upstream renames it, set
-  `completion.mode = "idle"`.
+  `completion.mode = "idle"`. A public upstream hook would remove that seam entirely — see
+  [docs/upstream-hooks.md](docs/upstream-hooks.md) and `scripts/upstream_seams.py`.
 - Re-syncing the index overwrites staged content for the same paths; avoid staging skill files by
   hand while a review is running.
 - Requires git ≥ 2.39.

@@ -114,6 +114,17 @@ processes; `try_commit()` logs and returns `None` on any `GitError`/`OSError` (f
 - The plugin state lives in `<ctx.state.data_dir>/state.json` when available, otherwise
   `<HERMES_HOME>/plugin-data/skillkeeper/state.json`.
 
+### Upstream seams and Plan A
+
+Two details are not public API: `tools.skill_provenance.is_background_review` and the
+`bg-review` thread name. [docs/upstream-hooks.md](docs/upstream-hooks.md) describes the
+upstream hook (Plan A) that would replace both, what it would delete, and the migration
+checklist. After every Hermes upgrade run:
+
+```bash
+python scripts/upstream_seams.py --hermes ~/.hermes/hermes-agent
+```
+
 ## Tests
 
 `test_commit.py` (engine), `test_ledger.py`, `test_config.py`, `test_detect.py`, `test_report.py`,
