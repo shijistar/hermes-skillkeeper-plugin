@@ -34,3 +34,22 @@ def test_unlimited_headings_are_not_truncated_in_the_metrics() -> None:
     after = "\n".join(f"## heading {n}\nbody {n}" for n in range(9))
     _, _, _, headings, _ = report._diff_metrics("", after, "demo/a.md")
     assert len(headings) == 9
+
+
+def test_a_reference_file_is_shown_with_its_skill(tmp_path) -> None:
+    skill = tmp_path / "software-development" / "demo-skill"
+    (skill / "references").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("x", encoding="utf-8")
+    rel = "software-development/demo-skill/references/contract.md"
+    assert report._owning_skill(rel, tmp_path) == "demo-skill"
+    item = report.FileDiff(rel=rel, action="patch", skill="demo-skill", added=1)
+    assert "demo-skill/references/contract.md" in report._item_line(item, "en")
+
+
+def test_diff_mode_zero_means_no_limit() -> None:
+    item = report.FileDiff(rel="demo/a.md", action="patch")
+    item.diff_lines = [f"+line {n}" for n in range(30)]
+    analysis = report.Analysis(files=[item])
+    cfg = {"content": {"mode": "diff", "diff": {"max_lines_per_file": 0, "max_lines_total": 0}}}
+    text = report.render_review(cfg, "en", analysis)
+    assert "+line 29" in text

@@ -223,10 +223,9 @@ class Skillkeeper:
             stat = self.ledger_path.stat()
         except OSError:
             return
-        key = (stat.st_mtime_ns, stat.st_size)
-        if key == self._ledger_seen:
-            return  # nothing appended since the last sweep
-        self._ledger_seen = key
+        # No "unchanged file" shortcut: an entry appended during the last tick is younger
+        # than the grace period and only becomes eligible later, with the file untouched.
+        self._ledger_seen = (stat.st_mtime_ns, stat.st_size)
 
         data = self.state.load()
         settled = {str(item) for item in data.get("settled_ids") or []}
@@ -467,7 +466,12 @@ def _lifecycle_thread(mode: str, thread: Any) -> tuple[bool, Any]:
         return True, None
     if getattr(thread, "name", "") == LIFECYCLE_THREAD:
         return True, thread
-    return False, None
+    if mode == "thread":
+        return False, None
+    # auto: Hermes may run this hook on a pool worker (ThreadPoolExecutor-N), where the
+    # review thread is not visible. The event still belongs to this session, so accept it
+    # and let the quiet gap decide when the run is over.
+    return True, None
 
 
 _FILE_TOOLS = {"write_file", "patch", "multi_patch", "apply_patch"}

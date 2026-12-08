@@ -27,6 +27,7 @@ _MAX_MEMORY_LINES = 4
 class FileDiff:
     rel: str
     action: str  # patch | create | write | delete
+    skill: str = ""  # the skill directory this file belongs to
     added: int = 0
     removed: int = 0
     headings: list[str] = field(default_factory=list)
@@ -128,7 +129,7 @@ def analyse(
         action = "delete" if not after_sha else ("create" if not before_sha else str(state.get("action") or "patch"))
         if action == "write":
             action = "patch"
-        item = FileDiff(rel=rel, action=action)
+        item = FileDiff(rel=rel, action=action, skill=_owning_skill(rel, repo_root))
         if before is None or after is None:
             item.unreadable = True
             analysis.files.append(item)
@@ -140,6 +141,19 @@ def analyse(
         item.diff_lines = diff
         analysis.files.append(item)
     return analysis
+
+
+def _owning_skill(rel: str, repo_root: Path) -> str:
+    """The skill directory a repo-relative path lives in (empty when it is not in one)."""
+    parts = Path(rel).parts
+    for depth in range(len(parts) - 1, 0, -1):
+        candidate = repo_root.joinpath(*parts[:depth])
+        try:
+            if (candidate / "SKILL.md").is_file():
+                return parts[depth - 1]
+        except OSError:
+            break
+    return ""
 
 
 def choose_mode(cfg: Mapping[str, Any], analysis: Analysis) -> tuple[str, str]:
@@ -161,7 +175,15 @@ def choose_mode(cfg: Mapping[str, Any], analysis: Analysis) -> tuple[str, str]:
 
 def _item_line(item: FileDiff, lang: str) -> str:
     path = Path(item.rel)
-    name = path.parent.name if path.name == "SKILL.md" else path.name
+    if path.name == "SKILL.md":
+        name = path.parent.name
+    elif item.skill:
+        # ``references/x.md`` alone does not say which skill changed.
+        tail = Path(item.rel).parts
+        start = tail.index(item.skill) + 1
+        name = "/".join((item.skill, *tail[start:]))
+    else:
+        name = path.name
     if item.unreadable:
         return i18n.t("item.unreadable", lang, name=name)
     if item.action == "delete":
@@ -270,11 +292,12 @@ def _render_diff(cfg: Mapping[str, Any], analysis: Analysis, lang: str) -> list[
     out: list[str] = []
     used = 0
     for item in analysis.files:
-        if used >= total:
+        if 0 < total <= used:
             out.append(i18n.t("truncated", lang, n=1))
             break
-        for line in item.diff_lines[:per_file]:
-            if used >= total:
+        lines = item.diff_lines if per_file <= 0 else item.diff_lines[:per_file]
+        for line in lines:
+            if 0 < total <= used:
                 break
             out.append(line)
             used += 1

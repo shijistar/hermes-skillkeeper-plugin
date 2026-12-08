@@ -93,3 +93,19 @@ def test_sweep_ignores_entries_older_than_its_horizon(tmp_path: Path) -> None:
     runtime.sweep()  # the fixture entry is a day old
 
     assert commits == []
+
+
+def test_a_later_sweep_picks_up_entries_that_aged_in(tmp_path: Path) -> None:
+    """The ledger does not change while an entry waits out the grace period."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    with_grace(runtime, 3600)
+    row = entry("e1", str(skills / "demo" / "a.md"), None, "sha-a1", session="A")
+    row["ts"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    write_ledger(skills / ".curator_ledger.jsonl", [row])
+    runtime.sweep()
+    assert commits == []
+
+    with_grace(runtime, 0)  # the same file, now eligible
+    runtime.sweep()
+    assert commits == [{"demo/a.md": "sha-a1"}]

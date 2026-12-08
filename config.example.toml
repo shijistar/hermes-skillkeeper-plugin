@@ -8,6 +8,7 @@
 mode = "summary"
 
 [content.diff]
+# 0 = no limit
 max_lines_per_file = 40
 max_lines_total = 120
 

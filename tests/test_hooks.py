@@ -46,14 +46,17 @@ def test_idle_mode_accepts_a_renamed_review_thread() -> None:
     assert accept is True and thread is None
 
 
-def test_other_modes_need_the_review_thread() -> None:
+def test_auto_tracks_a_pool_worker_by_the_quiet_gap() -> None:
+    """Hermes may run the hook on ThreadPoolExecutor-N; the review thread is invisible."""
     review = FakeThread("bg-review")
     accept, returned = bootstrap._lifecycle_thread("auto", review)
     assert accept is True and returned is review
-    accept, _ = bootstrap._lifecycle_thread("auto", FakeThread("curator-consolidate"))
-    assert accept is False
-    accept, _ = bootstrap._lifecycle_thread("thread", FakeThread("bg-review"))
-    assert accept is True
+
+    accept, returned = bootstrap._lifecycle_thread("auto", FakeThread("ThreadPoolExecutor-28_0"))
+    assert accept is True and returned is None  # accepted, completion by idle gap
+
+    accept, returned = bootstrap._lifecycle_thread("thread", FakeThread("ThreadPoolExecutor-28_0"))
+    assert accept is False and returned is None  # explicit thread mode stays strict
 
 
 def test_language_sampler_remembers_the_user_script(tmp_path: Path) -> None:
