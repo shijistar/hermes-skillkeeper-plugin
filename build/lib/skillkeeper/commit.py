@@ -321,6 +321,6 @@ def sync_index(repo: Path | str, rels: list[str], attempts: int = 3) -> list[str
     """Retry the post-commit index sync for *rels*; returns the paths still unsynced."""
     try:
         return _sync_index(Path(repo), list(rels), attempts=attempts)
-    except OSError as exc:
+    except (GitError, OSError) as exc:
         LOGGER.warning("skillkeeper: index sync retry failed: %s", exc)
         return list(rels)

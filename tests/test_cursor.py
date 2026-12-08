@@ -181,6 +181,29 @@ def test_curator_without_started_at_reports_only(tmp_path: Path) -> None:
     assert runtime.state.load().get("last_entry_id") is None
 
 
+def test_a_concurrent_writer_does_not_lose_settled_ids(tmp_path: Path) -> None:
+    """Another process may settle entries between our read and our write."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    a = str(skills / "demo" / "a.md")
+    write_ledger(skills / ".curator_ledger.jsonl", [entry("e1", a, None, "sha-a1", session="A")])
+
+    real = runtime.state.mutate
+
+    def racing(apply):
+        # Simulate the other process settling one of its own entries first.
+        real(lambda data: data.update(settled_ids=["e-foreign"], last_entry_id=None))
+        return real(apply)
+
+    runtime.state.mutate = racing
+    runtime.tracker.on_skill("A", None)
+    assert runtime.finish_review("A")
+
+    settled = runtime.state.load()["settled_ids"]
+    assert "e-foreign" in settled, settled
+    assert "e1" in settled or runtime.state.load()["last_entry_id"] == "e1"
+
+
 def test_legacy_cursor_is_migrated_without_replay(tmp_path: Path) -> None:
     """A 0.2.x watermark can be anywhere: existing history must not be re-committed."""
     commits: list[dict] = []

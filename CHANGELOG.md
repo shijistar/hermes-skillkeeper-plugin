@@ -12,7 +12,9 @@ Version lives in `plugin.yaml`; entries are dated.
 - A commit whose tree equals `HEAD` is no longer created (it settles the entries instead).
 - `StateStore` serialises its writers: an in-process `RLock` plus an advisory `flock`, so a second
   Hermes process cannot lose fields. `remember_session` and the language sampler now only touch
-  memory; the worker flushes them.
+  memory; the worker flushes them. Cursor bookkeeping is recomputed inside the locked
+  read-modify-write, so a concurrent process's settled ids and pending sessions are merged rather
+  than overwritten.
 - `config.toml` edits apply without a restart (and a broken file keeps the last good values).
 - `completion.mode = "idle"` now really is the fallback when upstream renames the review thread.
 - `notify.language = "auto"` now works: a `pre_llm_call` sampler classifies the user's script per

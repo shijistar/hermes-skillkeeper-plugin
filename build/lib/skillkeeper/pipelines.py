@@ -157,6 +157,7 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
     with _LLM_LOCK:
         _LLM_INFLIGHT += 1
     future = _LLM_POOL.submit(runtime._llm, prompt, timeout)
+    future.add_done_callback(_llm_done)
     try:
         text = future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
@@ -164,10 +165,13 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
         return None, "timeout"
     except Exception as exc:  # noqa: BLE001 - any provider failure degrades to digest
         return None, str(exc)[:80]
-    finally:
-        with _LLM_LOCK:
-            _LLM_INFLIGHT -= 1
     return (str(text).strip() or None), ("" if text else "empty response")
+
+
+def _llm_done(_future: Any) -> None:
+    global _LLM_INFLIGHT
+    with _LLM_LOCK:
+        _LLM_INFLIGHT -= 1
 
 
 def llm_prompt(analysis: report.Analysis, run: Any, lang: str) -> str:
@@ -267,25 +271,33 @@ def run_review(runtime: Any, session_id: str) -> str | None:
     _notify(runtime, runtime._chat_resolver(session_id), text, kind="review")
 
     settled_ok = not changes or not allowed or result.ok
-    updates: dict[str, Any] = {
+    handled = ledger.ids_of(scoped)
+    base: dict[str, Any] = {
         "last_report": {"kind": "review", "text": text, "commit": result.sha, "session_id": session_id},
         "pending_dropped": 0,  # shown once, in the report above
         "cursor_semantic": CURSOR_SEMANTIC,
     }
-    if settled_ok:
-        # Nothing to commit, git disabled, committed, or already in HEAD: the entries
-        # are handled and must never be reported again.
-        merged = ledger.settle(settled, ledger.ids_of(scoped))
-        new_cursor, remaining = ledger.advance_cursor(cursor_view, cursor, merged)
-        updates.update(last_entry_id=new_cursor, settled_ids=remaining, pending_sessions=[])
-    else:
-        kept = pending if session_id in pending else [*pending, session_id]
-        dropped = max(0, len(kept) - PENDING_LIMIT)
-        if dropped:
-            LOGGER.warning("skillkeeper: dropping %d pending session(s) over the cap", dropped)
-        updates["pending_sessions"] = kept[-PENDING_LIMIT:]
-        updates["pending_dropped"] = dropped
-    runtime.state.mutate(lambda stored: stored.update(updates))
+
+    def apply(stored: dict[str, Any]) -> None:
+        # Recompute from the state that is on disk *now*: another process may have
+        # settled its own entries since this run read the file.
+        if settled_ok:
+            merged = ledger.settle(list(stored.get("settled_ids") or []), handled)
+            new_cursor, remaining = ledger.advance_cursor(
+                cursor_view, str(stored.get("last_entry_id") or "") or None, merged
+            )
+            stored.update(last_entry_id=new_cursor, settled_ids=remaining, pending_sessions=[])
+        else:
+            kept = [item for item in stored.get("pending_sessions") or [] if item != session_id]
+            kept.append(session_id)
+            dropped = max(0, len(kept) - PENDING_LIMIT)
+            if dropped:
+                LOGGER.warning("skillkeeper: dropping %d pending session(s) over the cap", dropped)
+            stored["pending_sessions"] = kept[-PENDING_LIMIT:]
+            base["pending_dropped"] = dropped
+        stored.update(base)
+
+    runtime.state.mutate(apply)
     return text
 
 
@@ -328,13 +340,18 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
     cursor_view = domain(entries)
     cursor, settled = cursor_state(runtime, data, cursor_view)
     window = ledger.unsettled_window(cursor_view, cursor, settled)
+    retry = {str(item) for item in data.get("curator_retry") or []}
     window_unknown = not started
     if window_unknown:
         # Without a window the run would commit the whole history; report only.
         LOGGER.warning("skillkeeper: %s has no started_at; reporting without committing", run_json)
         window = []
     else:
-        window = [entry for entry in window if _at_or_after(entry.get("ts"), started)]
+        window = [
+            entry
+            for entry in window
+            if _at_or_after(entry.get("ts"), started) or str(entry.get("id") or "") in retry
+        ]
 
     changes = ledger.change_set(window, runtime.skills)
     state_file = runtime.skills / ".curator_state"
@@ -348,7 +365,8 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
     previous = dict(data.get("curator_states") or {})
     current = _skill_states(runtime.skills)
     transitions = _transitions(previous, current)
-    lang = runtime.language("", data)
+    sessions = runtime.recent_sessions()
+    lang = runtime.language(sessions[-1] if sessions else "", data)
     run_number = int(_as_number(data.get("curator_run_count"))) + 1
     text = report.render_curator(
         lang,
@@ -377,11 +395,26 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
         "cursor_semantic": CURSOR_SEMANTIC,
         "last_report": {"kind": "curator", "text": text, "commit": result.sha},
     }
-    if not changes or not allowed or result.ok:
-        merged = ledger.settle(settled, ledger.ids_of(window))
-        new_cursor, remaining = ledger.advance_cursor(cursor_view, cursor, merged)
-        updates.update(last_entry_id=new_cursor, settled_ids=remaining)
-    runtime.state.mutate(lambda stored: stored.update(updates))
+    handled = ledger.ids_of(window)
+    committed = not changes or not allowed or result.ok
+
+    def apply(stored: dict[str, Any]) -> None:
+        # Recompute against the on-disk state, and never wipe what an earlier failed
+        # run still owes when this run had no window to look at.
+        retry_now = {str(item) for item in stored.get("curator_retry") or []}
+        if committed:
+            merged = ledger.settle(list(stored.get("settled_ids") or []), handled)
+            new_cursor, remaining = ledger.advance_cursor(
+                cursor_view, str(stored.get("last_entry_id") or "") or None, merged
+            )
+            stored.update(last_entry_id=new_cursor, settled_ids=remaining)
+            stored["curator_retry"] = sorted(retry_now) if window_unknown else []
+            stored.update(updates)
+        else:
+            stored["curator_retry"] = ledger.settle(sorted(retry_now), handled)
+            stored.update(updates)
+
+    runtime.state.mutate(apply)
     return text
 
 

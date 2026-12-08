@@ -127,6 +127,9 @@ def make_handler(runtime: Any):
             checker = getattr(runtime, "_ensure_upstream_check", None)
             if checker:
                 checker()  # once per process; also runs on a command-only session
+            reloader = getattr(runtime, "reload_config", None)
+            if reloader:
+                reloader()  # a hand edit must show up in `/skillkeeper config`
             return handle(runtime, raw_args)
         except Exception as exc:  # noqa: BLE001 - a slash command must not raise
             return f"skillkeeper error: {exc}"
