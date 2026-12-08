@@ -111,3 +111,80 @@ def test_a_stopped_runtime_is_inert(tmp_path: Path) -> None:
     assert runtime._worker is None  # no worker was started back up
     assert runtime.tracker.pop("s1") is None  # nothing was recorded
     assert runtime.state.load().get("langs") is None
+
+
+def test_the_default_sender_and_chat_resolver_are_wired(tmp_path: Path, monkeypatch) -> None:
+    """They used to reference an unimported module: every report died with NameError."""
+    from skillkeeper import notify
+
+    sent: list[tuple] = []
+    monkeypatch.setattr(notify, "resolve_chat_id", lambda session_id, home=None: "oc_test")
+    monkeypatch.setattr(notify, "send_text", lambda chat, text, home=None: sent.append((chat, text)))
+
+    runtime = make_runtime(tmp_path)
+    assert runtime._chat_resolver("s1") == "oc_test"
+    runtime._sender("oc_test", "hello")
+    assert sent == [("oc_test", "hello")]
+
+
+def test_profile_home_follows_the_multiplexed_profile(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "hermes"
+    (root / "profiles" / "coder").mkdir(parents=True)
+
+    class Ctx:
+        profile_name = "coder"
+
+    monkeypatch.setenv("HERMES_HOME", str(root))
+    assert bootstrap.profile_home(Ctx()) == root / "profiles" / "coder"
+
+    # A single-profile CLI already has HERMES_HOME at the profile dir.
+    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "coder"))
+    assert bootstrap.profile_home(Ctx()) == root / "profiles" / "coder"
+
+
+def test_a_curator_pass_commits_without_waiting_for_the_worker(tmp_path: Path) -> None:
+    """`hermes curator run` exits the moment the hook returns; the worker never ticks."""
+    import json
+
+    import subprocess
+
+    repo = tmp_path / "home" / "skills"
+    (repo / "demo").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=False)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init"],
+        check=False,
+    )
+    blob = tmp_path / ".curator_backups" / "blobs" / ("a" * 64)
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"v2\n")
+    (repo / "demo" / "a.md").write_text("v2\n", encoding="utf-8")
+
+    commits: list[dict] = []
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    runtime = bootstrap.Skillkeeper(
+        home=tmp_path / "home",
+        plugin_dir=plugin,
+        committer=lambda changes, message: commits.append(dict(changes)) or "cafe12345678",
+        sender=lambda chat, text: None,
+        chat_resolver=lambda session_id: "oc_chat",
+    )
+    row = {
+        "id": "e1", "ts": "2026-12-07T00:00:00+00:00", "actor": "curator", "action": "patch",
+        "skill": "demo", "evidence": {"session_id": "chat-1"},
+        "before": [{"path": str(repo / "demo" / "a.md"), "sha256": "b" * 64}],
+        "after": [{"path": str(repo / "demo" / "a.md"), "sha256": "a" * 64}],
+    }
+    (repo / ".curator_ledger.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text(
+        json.dumps({"started_at": "2026-12-05T00:00:00+00:00"}), encoding="utf-8"
+    )
+
+    runtime.on_curator_run({"run_dir": str(run_dir)})  # deliberately no poll()
+
+    assert commits == [{"demo/a.md": "a" * 64}]

@@ -106,7 +106,7 @@ auto→digest (2 files, +24/-2)
 ```bash
 hermes plugins disable skillkeeper
 hermes plugins remove skillkeeper
-rm -rf ~/.hermes/profiles/<profile>/plugin-data/skillkeeper
+rm -rf ~/.hermes/profiles/<profile>/plugin-data/*skillkeeper*
 rm -f  ~/.hermes/profiles/<profile>/skills/.git/skillkeeper-index \
        ~/.hermes/profiles/<profile>/skills/.git/skillkeeper.lock
 ```

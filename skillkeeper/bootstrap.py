@@ -8,12 +8,22 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import commit, config as config_mod, i18n, langdetect, language as language_mod, pipelines, upstream
+from . import (
+    commit,
+    config as config_mod,
+    i18n,
+    langdetect,
+    language as language_mod,
+    notify,
+    pipelines,
+    upstream,
+)
 from .detect import CompletionTracker
 from .state import StateStore
 
@@ -63,7 +73,6 @@ class Skillkeeper:
         # gateway restart, so every entry point must stay inert from here on.
         self._closed = False
         self._run_started_at: dict[str, float] = {}
-        self._pending_curator: list[dict[str, Any]] = []
         self._upstream_lock = threading.Lock()
         self._upstream_started = False
         self._session_lock = threading.Lock()
@@ -160,11 +169,16 @@ class Skillkeeper:
         self._ensure_worker()
 
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
-        if self._closed:
-            return
+        if self._closed or payload.get("dry_run"):
+            return  # a dry run changed nothing: no commit, no report, no state
         self._ensure_upstream_check()
-        self._pending_curator.append(dict(payload))
-        self._ensure_worker()
+        # Bounded event (once per curator pass), and the process that ran the pass may exit
+        # the moment it returns — `hermes curator run` on the CLI does exactly that — so this
+        # cannot wait for the 200 ms worker tick.
+        try:
+            self.run_curator(dict(payload))
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("skillkeeper: curator run failed")
 
     def sample_language(
         self,
@@ -277,9 +291,6 @@ class Skillkeeper:
     def poll(self) -> None:
         if self._closed:
             return
-        for payload in list(self._pending_curator):
-            self._pending_curator.remove(payload)
-            self.run_curator(payload)
         self.flush()
         self._retry_unsynced()
         now = self.clock()
@@ -415,11 +426,31 @@ def _ctx_llm(ctx: Any) -> Callable[[str, float], str | None] | None:
     return call
 
 
+def profile_home(ctx: Any) -> Path:
+    """The HERMES_HOME of the profile this plugin is loaded for.
+
+    A multiplexed gateway runs with ``HERMES_HOME`` at the Hermes root and serves every
+    profile from there, so the env var names the root, not the profile; ``ctx.profile_name``
+    is the reliable answer. A single-profile CLI already points ``HERMES_HOME`` at the
+    profile directory, where ``<root>/profiles/<name>`` does not exist, so that case falls
+    through unchanged.
+    """
+    root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    try:
+        raw = getattr(ctx, "profile_name", "")
+        name = str(raw() if callable(raw) else raw or "")
+    except Exception:  # noqa: BLE001
+        name = ""
+    if name and name != "default":
+        candidate = root / "profiles" / name
+        if candidate.is_dir():
+            return candidate
+    return root
+
+
 def register(ctx: Any) -> None:
     """Wire the hooks. Everything here is defensive: a broken plugin must not hurt Hermes."""
-    import os
-
-    home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    home = profile_home(ctx)
     plugin_dir = Path(__file__).resolve().parent.parent
     runtime = Skillkeeper(home=home, plugin_dir=plugin_dir, ctx=ctx, llm=_ctx_llm(ctx))
 
