@@ -296,7 +296,9 @@ def render_review(
         lines.append(i18n.t("git.no_repo", lang))
     if commit_error:
         lines.append(i18n.t("commit.failed", lang, error=commit_error[:160]))
-    if auto_note:
+    # In diff mode the mode label would contradict the summary above the diff:
+    # “auto→digest” describes a rendering choice the reader cannot see.
+    if auto_note and content_mode != "diff":
         lines.append(auto_note)
     if mode == "llm" and not llm_summary and fallback:
         lines.append(i18n.t("fallback.note", lang, reason=fallback))

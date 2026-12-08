@@ -35,3 +35,12 @@ def test_wants_summary_follows_the_diff_setting_not_the_size_threshold() -> None
     assert report.wants_summary({**cfg, "summary": {"mode": "digest"}}, "digest") is False
     assert report.wants_summary({"content": {"mode": "summary"}}, "digest") is False
     assert report.wants_summary({"content": {"mode": "summary"}}, "llm") is True
+
+
+def test_diff_mode_drops_the_mode_note_it_would_contradict() -> None:
+    """The note said "auto→digest" directly under a diff that carried a model summary."""
+    text = report.render_review(
+        DIFF_CFG, "en", analysis(), llm_summary="Summary.", auto_note="auto→digest (1 files, +2/-1)"
+    )
+    assert "auto→digest" not in text
+    assert "Summary." in text
