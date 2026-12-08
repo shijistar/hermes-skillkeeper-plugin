@@ -168,6 +168,25 @@ class Skillkeeper:
         self.tracker.on_memory(session_id, target=target, text=text, staged=staged)
         self._ensure_worker()
 
+    def on_file_edit(self, *, session_id: str, thread: Any, path: str) -> None:
+        """A background review edited a skill file with a plain file tool.
+
+        ``on_skill_lifecycle`` only fires for ``skill_manage``; a review that patches a
+        skill with ``write_file``/``patch`` still lands in the ledger, so it has to drive
+        the same completion tracking or its entries are never committed.
+        """
+        if self._closed or not session_id or not path:
+            return
+        try:
+            target = Path(path).resolve()
+            root = self.skills.resolve()
+        except (OSError, RuntimeError):
+            return
+        if target != root and root not in target.parents:
+            return
+        self.remember_session(session_id)
+        self.on_skill_event(session_id=session_id, thread=thread)
+
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
         if self._closed or payload.get("dry_run"):
             return  # a dry run changed nothing: no commit, no report, no state
@@ -381,6 +400,26 @@ def _lifecycle_thread(mode: str, thread: Any) -> tuple[bool, Any]:
     return False, None
 
 
+_FILE_TOOLS = {"write_file", "patch", "multi_patch", "apply_patch"}
+
+
+def _tool_path(args: Any) -> str:
+    """The single path a file-writing tool reported, or ``""``."""
+    payload: Any = args
+    if isinstance(args, str):
+        try:
+            payload = json.loads(args)
+        except ValueError:
+            return ""
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("path", "file_path", "target_file", "filename"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def _parse_memory(args: Any, result: Any) -> tuple[str, str, bool]:
     """``(target, text, staged)`` from a memory-tool call."""
     payload = args if isinstance(args, dict) else {}
@@ -478,11 +517,23 @@ def register(ctx: Any) -> None:
         runtime.on_skill_event(session_id=session_id, thread=thread)
 
     def on_post_tool_call(**kwargs: Any) -> None:
-        if kwargs.get("tool_name") != "memory" or not _is_background_review():
+        if not _is_background_review():
             return
         session_id = str(kwargs.get("session_id") or "")
-        target, text, staged = _parse_memory(kwargs.get("args"), kwargs.get("result"))
-        runtime.on_memory_event(session_id=session_id, target=target, text=text, staged=staged)
+        tool = str(kwargs.get("tool_name") or "")
+        if tool == "memory":
+            target, text, staged = _parse_memory(kwargs.get("args"), kwargs.get("result"))
+            runtime.on_memory_event(session_id=session_id, target=target, text=text, staged=staged)
+            return
+        if tool not in _FILE_TOOLS:
+            return
+        mode = str(config_mod.get(runtime.cfg, "completion.mode", "auto"))
+        accept, thread = _lifecycle_thread(mode, threading.current_thread())
+        if not accept:
+            return
+        runtime.on_file_edit(
+            session_id=session_id, thread=thread, path=_tool_path(kwargs.get("args"))
+        )
 
     def on_post_curator_run(**kwargs: Any) -> None:
         runtime.on_curator_run(kwargs)

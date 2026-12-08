@@ -188,3 +188,26 @@ def test_a_curator_pass_commits_without_waiting_for_the_worker(tmp_path: Path) -
     runtime.on_curator_run({"run_dir": str(run_dir)})  # deliberately no poll()
 
     assert commits == [{"demo/a.md": "a" * 64}]
+
+
+def test_a_review_that_writes_a_skill_file_directly_is_tracked(tmp_path: Path) -> None:
+    """`skill_manage` fires on_skill_lifecycle; write_file/patch does not, but still edits skills."""
+    runtime = make_runtime(tmp_path)
+    skill_file = tmp_path / "home" / "skills" / "demo" / "SKILL.md"
+    skill_file.parent.mkdir(parents=True, exist_ok=True)
+    skill_file.write_text("x", encoding="utf-8")
+
+    # Anything outside the skills directory is none of our business.
+    runtime.on_file_edit(session_id="s1", thread=None, path=str(tmp_path / "notes.md"))
+    assert runtime.tracker.pop("s1") is None
+
+    runtime.on_file_edit(session_id="s1", thread=None, path=str(skill_file))
+    assert runtime.tracker.pop("s1") is not None  # the review is now on the clock
+
+
+def test_the_tool_path_reads_the_usual_argument_shapes() -> None:
+    assert bootstrap._tool_path({"path": "/a/b"}) == "/a/b"
+    assert bootstrap._tool_path({"file_path": "/a/c"}) == "/a/c"
+    assert bootstrap._tool_path('{"path": "/a/d"}') == "/a/d"
+    assert bootstrap._tool_path({"content": "x"}) == ""
+    assert bootstrap._tool_path("not json") == ""
