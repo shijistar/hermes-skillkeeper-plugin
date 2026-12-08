@@ -157,6 +157,7 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
     with _LLM_LOCK:
         _LLM_INFLIGHT += 1
     future = _LLM_POOL.submit(runtime._llm, prompt, timeout)
+    future.add_done_callback(_llm_done)
     try:
         text = future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
@@ -164,10 +165,13 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
         return None, "timeout"
     except Exception as exc:  # noqa: BLE001 - any provider failure degrades to digest
         return None, str(exc)[:80]
-    finally:
-        with _LLM_LOCK:
-            _LLM_INFLIGHT -= 1
     return (str(text).strip() or None), ("" if text else "empty response")
+
+
+def _llm_done(_future: Any) -> None:
+    global _LLM_INFLIGHT
+    with _LLM_LOCK:
+        _LLM_INFLIGHT -= 1
 
 
 def llm_prompt(analysis: report.Analysis, run: Any, lang: str) -> str:
@@ -328,13 +332,18 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
     cursor_view = domain(entries)
     cursor, settled = cursor_state(runtime, data, cursor_view)
     window = ledger.unsettled_window(cursor_view, cursor, settled)
+    retry = {str(item) for item in data.get("curator_retry") or []}
     window_unknown = not started
     if window_unknown:
         # Without a window the run would commit the whole history; report only.
         LOGGER.warning("skillkeeper: %s has no started_at; reporting without committing", run_json)
         window = []
     else:
-        window = [entry for entry in window if _at_or_after(entry.get("ts"), started)]
+        window = [
+            entry
+            for entry in window
+            if _at_or_after(entry.get("ts"), started) or str(entry.get("id") or "") in retry
+        ]
 
     changes = ledger.change_set(window, runtime.skills)
     state_file = runtime.skills / ".curator_state"
@@ -348,7 +357,8 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
     previous = dict(data.get("curator_states") or {})
     current = _skill_states(runtime.skills)
     transitions = _transitions(previous, current)
-    lang = runtime.language("", data)
+    sessions = runtime.recent_sessions()
+    lang = runtime.language(sessions[-1] if sessions else "", data)
     run_number = int(_as_number(data.get("curator_run_count"))) + 1
     text = report.render_curator(
         lang,
@@ -381,6 +391,12 @@ def run_curator(runtime: Any, payload: Mapping[str, Any]) -> str | None:
         merged = ledger.settle(settled, ledger.ids_of(window))
         new_cursor, remaining = ledger.advance_cursor(cursor_view, cursor, merged)
         updates.update(last_entry_id=new_cursor, settled_ids=remaining)
+        # A run without a window considered nothing, so it must not wipe what a
+        # previous failed run still owes.
+        updates["curator_retry"] = sorted(retry) if window_unknown else []
+    else:
+        # The window moves on with the next run; remember what it still owes.
+        updates["curator_retry"] = ledger.settle(sorted(retry), ledger.ids_of(window))
     runtime.state.mutate(lambda stored: stored.update(updates))
     return text
 

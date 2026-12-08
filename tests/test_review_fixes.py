@@ -61,6 +61,41 @@ def test_archive_entries_wait_for_the_curator_window(tmp_path: Path) -> None:
     assert runtime.state.load()["last_entry_id"] == "e1"
 
 
+def test_curator_retries_a_failed_commit_after_the_window_moves(tmp_path: Path) -> None:
+    attempts: list[dict] = []
+
+    def committer(changes, message):
+        attempts.append(dict(changes))
+        return None if len(attempts) == 1 else "sha-ok"
+
+    skills, runtime = make_runtime(tmp_path, [], committer=committer)
+    a = str(skills / "demo" / "a.md")
+    write_ledger(skills / ".curator_ledger.jsonl", [entry("e1", a, None, "sha-a1", session="A")])
+
+    first = tmp_path / "run1"
+    first.mkdir()
+    (first / "run.json").write_text(
+        json.dumps({"started_at": "2026-12-05T00:00:00+00:00"}), encoding="utf-8"
+    )
+    runtime.run_curator({"run_dir": str(first)})
+    state = runtime.state.load()
+    assert state["curator_retry"] == ["e1"]
+    assert state.get("last_entry_id") is None
+
+    # A later window no longer covers e1 by timestamp; the retry set still does.
+    second = tmp_path / "run2"
+    second.mkdir()
+    (second / "run.json").write_text(
+        json.dumps({"started_at": "2026-12-07T00:00:00+00:00"}), encoding="utf-8"
+    )
+    runtime.run_curator({"run_dir": str(second)})
+
+    assert attempts == [{"demo/a.md": "sha-a1"}, {"demo/a.md": "sha-a1"}]
+    state = runtime.state.load()
+    assert state["curator_retry"] == []
+    assert state["last_entry_id"] == "e1"
+
+
 def test_llm_timeout_degrades_to_digest(tmp_path: Path) -> None:
     def slow_llm(prompt: str, timeout: float) -> str:
         time.sleep(0.2)
