@@ -44,3 +44,12 @@ def test_rendered_config_parses_and_matches_defaults() -> None:
     assert cfg["summary"]["auto"]["max_files"] == 2
     assert cfg["content"]["mode"] == "summary"
     assert cfg["completion"]["mode"] == "auto"
+
+
+def test_git_mode_validation(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[git]\nmode = "off"\n', encoding="utf-8")
+    assert config.get(config.load(path), "git.mode") == "off"
+    path.write_text('[git]\nmode = "yes"\n', encoding="utf-8")
+    assert config.get(config.load(path), "git.mode") == "auto"
+    assert config.get(config.load(None), "git.mode") == "auto"

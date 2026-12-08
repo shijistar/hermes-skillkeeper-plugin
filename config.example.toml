@@ -39,7 +39,10 @@ include_content = true
 language = "auto"
 
 [git]
-enabled = true
+# auto : commit when the skills directory is a git repository, otherwise report only
+# on   : always try to commit (log a warning when the directory is not a repository)
+# off  : never commit; reports still go out
+mode = "auto"
 
 [completion]
 # auto   : review thread when available, quiet gap otherwise

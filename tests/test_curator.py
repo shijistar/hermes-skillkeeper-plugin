@@ -11,7 +11,7 @@ CFG = {
     "summary": {"mode": "digest"},
     "notify": {"include_content": True, "language": "en", "curator": True, "force_chat": "oc_chat"},
     "completion": {"idle_seconds": 1},
-    "git": {"enabled": True},
+    "git": {"mode": "on"},
 }
 
 
@@ -111,7 +111,7 @@ def test_git_disabled_reports_without_committing(tmp_path: Path, repo: Path) -> 
     (repo / "demo.md").write_text("v2\n", encoding="utf-8")
     write_ledger(repo, [entry(repo / "demo.md", None, after, ts="2026-12-06T17:49:05+00:00", eid="fresh")])
     cfg = json.loads(json.dumps(CFG))
-    cfg["git"]["enabled"] = False
+    cfg["git"]["mode"] = "off"
     runtime, sent, commits = make_runtime(tmp_path, repo, cfg=cfg)
 
     text = runtime.run_curator(make_run(tmp_path))

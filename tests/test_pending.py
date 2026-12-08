@@ -37,7 +37,7 @@ def make_runtime(tmp_path: Path, *, cfg: dict | None = None, clock=None, llm=Non
         "summary": {"mode": "digest"},
         "notify": {"include_content": True, "language": "en", "review": True},
         "completion": {"mode": "idle", "idle_seconds": 1},
-        "git": {"enabled": True},
+        "git": {"mode": "on"},
     }
     base.update(cfg or {})
     runtime = bootstrap.Skillkeeper(
@@ -143,7 +143,7 @@ def test_git_disabled_reports_without_committing(tmp_path: Path) -> None:
     sha = store_blob(tmp_path, b"x\n")
     write_ledger(skills, [entry(target, sha, session="chat-1", eid="e1")])
 
-    runtime, sent, commits = make_runtime(tmp_path, cfg={"git": {"enabled": False}})
+    runtime, sent, commits = make_runtime(tmp_path, cfg={"git": {"mode": "off"}})
     runtime.on_skill_event(session_id="chat-1", thread=None)
 
     assert runtime.finish_review("chat-1")
@@ -186,3 +186,49 @@ def test_llm_failure_skip_hides_content_but_keeps_the_skeleton(tmp_path: Path) -
     assert text and "Background review finished" in text
     assert "a.md" not in text
     assert "llm unavailable" in text
+
+
+def test_auto_mode_reports_without_committing_outside_a_repo(tmp_path: Path) -> None:
+    skills = tmp_path / "skills"  # plain directory: not a git repository
+    skills.mkdir()
+    target = skills / "a.md"
+    target.write_text("x\n", encoding="utf-8")
+    sha = store_blob(tmp_path, b"x\n")
+    write_ledger(skills, [entry(target, sha, session="chat-1", eid="e1")])
+
+    runtime, sent, commits = make_runtime(tmp_path, cfg={"git": {"mode": "auto"}})
+    runtime.on_skill_event(session_id="chat-1", thread=None)
+    text = runtime.finish_review("chat-1")
+
+    assert text and "not a git repository" in text
+    assert sent and not commits
+
+
+def test_auto_mode_commits_inside_a_repo(tmp_path: Path, repo: Path) -> None:
+    target = repo / "a.md"
+    target.write_text("x\n", encoding="utf-8")
+    sha = store_blob(tmp_path, b"x\n")
+    write_ledger(repo, [entry(target, sha, session="chat-1", eid="e1")])
+
+    runtime, sent, commits = make_runtime(tmp_path, cfg={"git": {"mode": "auto"}})
+    runtime.on_skill_event(session_id="chat-1", thread=None)
+    text = runtime.finish_review("chat-1")
+
+    assert text and commits
+    assert "not a git repository" not in text
+
+
+def test_off_mode_never_mentions_the_repository(tmp_path: Path) -> None:
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    target = skills / "a.md"
+    target.write_text("x\n", encoding="utf-8")
+    sha = store_blob(tmp_path, b"x\n")
+    write_ledger(skills, [entry(target, sha, session="chat-1", eid="e1")])
+
+    runtime, sent, commits = make_runtime(tmp_path, cfg={"git": {"mode": "off"}})
+    runtime.on_skill_event(session_id="chat-1", thread=None)
+    text = runtime.finish_review("chat-1")
+
+    assert text and not commits
+    assert "not a git repository" not in text

@@ -54,6 +54,24 @@ def git_dir(repo: Path) -> Path:
     return Path(_out(_git(Path(repo), "rev-parse", "--absolute-git-dir")))
 
 
+def is_git_repo(repo: Path | str) -> bool:
+    """True when *repo* is inside a work tree, so commits are possible.
+
+    Used by ``git.mode = "auto"``: a skills directory that is not a repository is
+    reported but not committed, with no failing git calls on every run.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
 def current_branch(repo: Path) -> str:
     proc = _git(Path(repo), "symbolic-ref", "--short", "-q", "HEAD", check=False)
     branch = _out(proc)

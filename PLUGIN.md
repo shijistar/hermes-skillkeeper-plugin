@@ -96,7 +96,7 @@ processes; `try_commit()` logs and returns `None` on any `GitError`/`OSError` (f
 | `notify.force_chat` | empty | curator target; empty = most recent known Feishu session |
 | `notify.include_content` | `true` | show skill/memory text (turn off for shared groups) |
 | `notify.language` | `auto` | `auto`, `en`, `zh-CN`, `zh-TW`, `zh-HK` |
-| `git.enabled` | `true` | commit the two pipelines (reports still go out) |
+| `git.mode` | `auto` | commits: `auto` when the skills directory is a git repository, else reports only; `on` always tries; `off` never |
 | `completion.mode` | `auto` | `auto` = thread when available, else quiet gap; `idle` = always quiet gap; `thread` = thread only (memory-only runs then wait for the 15-minute cap) |
 | `completion.idle_seconds` | `20` | quiet gap for the idle path |
 

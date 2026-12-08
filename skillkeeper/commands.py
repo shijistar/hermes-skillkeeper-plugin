@@ -100,6 +100,7 @@ def render_config(runtime: Any) -> str:
         f"notify.curator = {config_mod.get(cfg, 'notify.curator')}",
         f"notify.include_content = {config_mod.get(cfg, 'notify.include_content')}",
         f"notify.language = {config_mod.get(cfg, 'notify.language')}",
+        f"git.mode = {config_mod.get(cfg, 'git.mode')}",
         f"completion.mode = {config_mod.get(cfg, 'completion.mode')}",
         f"last entry = {data.get('last_entry_id') or 'none'}",
     ]

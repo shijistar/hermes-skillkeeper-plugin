@@ -15,6 +15,7 @@
   "fallback.note": "llm unavailable → digest ({reason})",
   "truncated": "… (truncated)",
   "pending.note": "{n} entr(ies) from an earlier timed-out run",
+  "git.no_repo": "not a git repository — change reported, not committed",
   "curator.title": "🧹 Curator run #{run} · {duration}",
   "curator.counts": "checked {checked} · stale {stale} · archived {archived} · reactivated {reactivated}",
   "curator.transitions": "state changes: {items}",

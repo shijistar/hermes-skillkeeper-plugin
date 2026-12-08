@@ -15,6 +15,7 @@
   "fallback.note": "llm 不可用 → digest（{reason}）",
   "truncated": "…（已截断）",
   "pending.note": "另有 {n} 条来自此前超时未提交的运行",
+  "git.no_repo": "技能目录不是 Git 仓库——已发送报告，未提交",
   "curator.title": "🧹 Curator 第 {run} 次 · {duration}",
   "curator.counts": "检查 {checked} · 标记 stale {stale} · 归档 {archived} · 恢复 {reactivated}",
   "curator.transitions": "状态变化：{items}",

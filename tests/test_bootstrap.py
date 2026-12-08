@@ -61,7 +61,7 @@ def test_review_commits_only_its_own_entries(tmp_path: Path) -> None:
             "summary": {"mode": "digest", "auto": {"max_files": 2, "max_added_lines": 40, "max_block_chars": 1000}},
             "notify": {"include_content": True, "language": "en"},
             "completion": {"idle_seconds": 1},
-            "git": {"enabled": True},
+            "git": {"mode": "on"},
         },
         sender=lambda chat, text: sent.append((chat, text)),
         committer=lambda changes, message: commits.append((dict(changes), message)) or "sha-1",
@@ -90,7 +90,7 @@ def test_second_finish_with_no_new_entries_is_a_noop(tmp_path: Path) -> None:
     runtime = bootstrap.Skillkeeper(
         home=home,
         plugin_dir=tmp_path,
-        cfg={"content": {"mode": "summary"}, "summary": {"mode": "digest"}, "notify": {"language": "en"}},
+        cfg={"content": {"mode": "summary"}, "summary": {"mode": "digest"}, "notify": {"language": "en"}, "git": {"mode": "on"}},
         sender=lambda chat, text: None,
         committer=lambda changes, message: commits.append(dict(changes)) or "sha",
         chat_resolver=lambda session_id: "oc_chat",

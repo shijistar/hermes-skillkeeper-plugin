@@ -16,6 +16,9 @@ own edits: those are left in the working tree on purpose.
 | Curator (archive / prune / consolidation) | ✅ `chore(curator): N stale, …` | ✅ to `notify.force_chat` or the most recent Feishu chat |
 | Foreground agent `skill_manage` | ❌ left alone | ❌ |
 
+When the skills directory is not a git repository (and `git.mode = "auto"`, the default), the
+reports still go out and carry a `not a git repository` line instead of a commit id.
+
 The commit contains the content **as the review wrote it** (taken from the ledger's
 content-addressed blobs), so an edit the agent makes afterwards never leaks into it.
 
@@ -47,7 +50,7 @@ The keys that matter:
 | `notify.include_content` | `true` | show skill/memory text in the message (turn off for group chats) |
 | `notify.language` | `auto` | `auto` follows the session language |
 | `notify.force_chat` | empty | where curator reports go; empty = most recent Feishu chat |
-| `git.enabled` | `true` | commit the pipelines; reports still go out when false |
+| `git.mode` | `auto` | `auto` = commit when the skills directory is a git repository, else report only; `on` = always try; `off` = never commit |
 | `completion.mode` | `auto` | `auto` = review thread when available, else quiet gap; `idle` = always quiet gap |
 
 `llm` mode uses the active model — no provider or model config needed.

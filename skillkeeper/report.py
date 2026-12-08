@@ -197,6 +197,7 @@ def render_review(
     fallback: str = "",
     auto_note: str | None = None,
     skeleton: bool = False,
+    no_repo: bool = False,
 ) -> str:
     content_mode = str(cfg.get("content", {}).get("mode") or "summary")
     show_content = not skeleton and bool(cfg.get("notify", {}).get("include_content", True))
@@ -229,6 +230,8 @@ def render_review(
         lines.append(i18n.t("pending.note", lang, n=pending))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
+    elif no_repo:
+        lines.append(i18n.t("git.no_repo", lang))
     if auto_note:
         lines.append(auto_note)
     if mode == "llm" and not llm_summary and fallback:
@@ -265,6 +268,7 @@ def render_curator(
     llm_summary: str | None = None,
     llm_error: str | None = None,
     commit_sha: str | None = None,
+    no_repo: bool = False,
 ) -> str:
     lines = [i18n.t("curator.title", lang, run=run_number, duration=duration)]
     lines.append(
@@ -289,4 +293,6 @@ def render_curator(
         lines.append(i18n.t("curator.no_changes", lang))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
+    elif no_repo:
+        lines.append(i18n.t("git.no_repo", lang))
     return "\n".join(lines)

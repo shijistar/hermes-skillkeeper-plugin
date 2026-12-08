@@ -134,7 +134,8 @@ class Skillkeeper:
         changes = ledger.change_set(scoped, self.skills)
         message = self._review_message(scoped, changes)
         commit_sha = None
-        if changes and bool(config_mod.get(self.cfg, "git.enabled", True)):
+        allowed, no_repo = self._commit_allowed()
+        if changes and allowed:
             commit_sha = self._committer(changes, message)
 
         analysis = report.analyse(scoped, self.skills, self.home)
@@ -174,6 +175,7 @@ class Skillkeeper:
             fallback=fallback,
             auto_note=auto_note,
             skeleton=skeleton,
+            no_repo=no_repo and bool(changes),
         )
         chat_id = self._chat_resolver(session_id)
         if chat_id and bool(config_mod.get(self.cfg, "notify.review", True)):
@@ -217,6 +219,18 @@ class Skillkeeper:
             pool.shutdown(wait=False)
         return (str(text).strip() or None), ("" if text else "empty response")
 
+    def _commit_allowed(self) -> tuple[bool, bool]:
+        """``(may_commit, skipped_because_not_a_repo)`` for ``git.mode``."""
+        mode = str(config_mod.get(self.cfg, "git.mode", "auto"))
+        if mode == "off":
+            return False, False
+        if mode == "on":
+            return True, False
+        if commit.is_git_repo(self.skills):
+            return True, False
+        LOGGER.info("skillkeeper: %s is not a git repository; reporting without committing", self.skills)
+        return False, True
+
     def _language(self, session_id: str, data: Mapping[str, Any]) -> str:
         configured = str(config_mod.get(self.cfg, "notify.language", "auto"))
         if configured != "auto":
@@ -244,7 +258,8 @@ class Skillkeeper:
         if state_file.exists():
             changes[".curator_state"] = commit.sha256_file(state_file)
         commit_sha = None
-        if changes and bool(config_mod.get(self.cfg, "git.enabled", True)):
+        allowed, no_repo = self._commit_allowed()
+        if changes and allowed:
             commit_sha = self._committer(changes, self._curator_message(counts, record))
 
         data = self.state.load()
@@ -264,6 +279,7 @@ class Skillkeeper:
             llm_summary=record.get("llm_summary") if record.get("llm_summary") != "skipped (consolidation off)" else None,
             llm_error=record.get("llm_error"),
             commit_sha=commit_sha,
+            no_repo=no_repo and bool(changes),
         )
         chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or self._recent_chat()
         if chat_id:

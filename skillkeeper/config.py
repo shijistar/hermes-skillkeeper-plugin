@@ -30,7 +30,7 @@ DEFAULTS: dict[str, Any] = {
         "include_content": True,
         "language": "auto",  # auto | en | zh-CN | zh-TW | zh-HK
     },
-    "git": {"enabled": True},
+    "git": {"mode": "auto"},  # auto | on | off — auto skips committing when skills is not a repo
     "completion": {"mode": "auto", "idle_seconds": 20.0},  # auto | thread | idle
 }
 
@@ -96,7 +96,7 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     notify["language"] = _one_of(notify.get("language"), _LANGUAGES, "auto")
 
     git = cfg.setdefault("git", {})
-    git["enabled"] = _flag(git.get("enabled"), True)
+    git["mode"] = _one_of(git.get("mode"), {"auto", "on", "off"}, "auto")
 
     completion = cfg.setdefault("completion", {})
     completion["mode"] = _one_of(completion.get("mode"), _COMPLETION_MODES, "auto")
@@ -172,7 +172,10 @@ include_content = true
 language = "auto"
 
 [git]
-enabled = true
+# auto : commit when the skills directory is a git repository, otherwise report only
+# on   : always try to commit (log a warning when the directory is not a repository)
+# off  : never commit; reports still go out
+mode = "auto"
 
 [completion]
 # auto   : review thread when available, quiet gap otherwise
