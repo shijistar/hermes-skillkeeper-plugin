@@ -16,6 +16,7 @@
   "truncated": "…（已截斷）",
   "pending.note": "另有 {n} 條來自之前逾時未提交的執行",
   "git.no_repo": "技能目錄唔係 Git 倉庫——已送出報告，未提交",
+  "upstream.note": "🔧 skillkeeper：而家 Hermes 已經有 {seams}，可以拆走私有嘅復盤偵測——見 docs/upstream-hooks.md。",
   "curator.title": "🧹 Curator 第 {run} 次 · {duration}",
   "curator.counts": "檢查 {checked} · 標記 stale {stale} · 封存 {archived} · 恢復 {reactivated}",
   "curator.transitions": "狀態變化：{items}",

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import commit, config as config_mod, i18n, ledger, notify, report
+from . import commit, config as config_mod, i18n, ledger, notify, report, upstream
 from .detect import CompletionTracker
 from .state import StateStore
 
@@ -60,11 +60,14 @@ class Skillkeeper:
         self._stop = threading.Event()
         self._run_started_at: dict[str, float] = {}
         self._pending_curator: list[dict[str, Any]] = []
+        self._upstream_lock = threading.Lock()
+        self._upstream_started = False
 
     # -- hooks ----------------------------------------------------------
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
         if not session_id:
             return
+        self._ensure_upstream_check()
         if str(config_mod.get(self.cfg, "completion.mode", "auto")) == "idle":
             thread = None  # forced quiet-gap detection (host renamed the review thread)
         self._run_started_at.setdefault(session_id, self.clock())
@@ -76,13 +79,67 @@ class Skillkeeper:
     ) -> None:
         if not session_id:
             return
+        self._ensure_upstream_check()
         self._run_started_at.setdefault(session_id, self.clock())
         self.tracker.on_memory(session_id, target=target, text=text, staged=staged)
         self._ensure_worker()
 
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
+        self._ensure_upstream_check()
         self._pending_curator.append(dict(payload))
         self._ensure_worker()
+
+    # -- upstream seam check --------------------------------------------
+    def _ensure_upstream_check(self) -> None:
+        """Run the "did Hermes grow a public review hook?" probe once per process."""
+        with self._upstream_lock:
+            if self._upstream_started:
+                return
+            self._upstream_started = True
+        threading.Thread(
+            target=self._run_upstream_check, name="skillkeeper-upstream", daemon=True
+        ).start()
+
+    def _run_upstream_check(self) -> None:
+        try:
+            root = upstream.find_root(self.home)
+            if root is None:
+                return
+            identity = upstream.identity(root)
+            if not identity:
+                return
+            data = self.state.load()
+            last = data.get("upstream_check") or {}
+            same_install = str(last.get("identity") or "") == identity
+            seams = list(last.get("seams") or []) if same_install else []
+            if not same_install:
+                seams = upstream.public_seams(upstream.scan(root))
+            LOGGER.info(
+                "skillkeeper: upstream seam check (%s) -> %s",
+                identity[:24],
+                ", ".join(seams) or "none",
+            )
+            notified = bool(last.get("notified")) and same_install
+            if seams and not notified:
+                chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or self._recent_chat()
+                if chat_id:
+                    lang = str(config_mod.get(self.cfg, "notify.language", "auto"))
+                    if lang == "auto":
+                        lang = self._language("", data)
+                    self._sender(chat_id, i18n.t("upstream.note", lang, seams=", ".join(seams)))
+                    notified = True
+                else:
+                    LOGGER.info("skillkeeper: upstream seam found but no chat to notify")
+            self.state.update(
+                upstream_check={
+                    "identity": identity,
+                    "seams": seams,
+                    "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "notified": notified,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - a probe must never disturb the hooks
+            LOGGER.warning("skillkeeper: upstream seam check failed: %s", exc)
 
     # -- worker ---------------------------------------------------------
     def _ensure_worker(self) -> None:

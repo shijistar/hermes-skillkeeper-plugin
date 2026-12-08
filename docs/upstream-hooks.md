@@ -14,6 +14,20 @@ python scripts/upstream_seams.py --hermes ~/.hermes/hermes-agent
 
 Exit code `1` means a usable public seam appeared — migrate before the next release.
 
+## The plugin checks by itself
+
+Since 0.2.0 the plugin does not wait for you to run the script. On the first hook or
+`/skillkeeper` command after a Hermes install changes, a daemon thread scans the install
+and records the result in `plugin-data/skillkeeper/state.json` (`upstream_check`). If a
+public seam exists it sends one message to `notify.force_chat` (or the most recent Feishu
+chat) pointing here; the same seam is not reported twice for the same install, but a new
+install identity notifies again. A failed probe only logs a warning.
+
+The install identity is the `install-stamp.json` stamp, else `git rev-parse HEAD`, else
+the mtime of `hermes_cli/plugins_dispatch.py`. The scan reads the top-level modules of
+`hermes_cli/`, `agent/`, `gateway/`, `tools/` and `plugins/` — about 2k files, well under
+a second, and it never imports Hermes.
+
 ## What the plugin actually needs
 
 | # | Question | Plan A source | What we do today |

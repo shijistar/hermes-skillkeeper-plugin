@@ -27,13 +27,13 @@ def make_tree(tmp_path: Path, body: str) -> Path:
 def test_reports_missing_seams_and_exits_zero(tmp_path: Path) -> None:
     proc = run(make_tree(tmp_path, "HOOKS = ['on_skill_lifecycle']\n"))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "hook: post_background_review           missing" in proc.stdout
+    assert "hook: post_background_review" in proc.stdout and "missing" in proc.stdout
 
 
 def test_reports_a_new_public_hook_and_exits_one(tmp_path: Path) -> None:
     proc = run(make_tree(tmp_path, 'invoke_hook("post_background_review", payload)\n'))
     assert proc.returncode == 1
-    assert "hook: post_background_review           found" in proc.stdout
+    assert "hook: post_background_review" in proc.stdout and "found  (hermes_cli" in proc.stdout
     assert "migrate" in proc.stdout
 
 

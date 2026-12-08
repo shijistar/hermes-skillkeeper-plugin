@@ -9,9 +9,11 @@ and reports what changed to the active Feishu conversation.
 | Path | What it is | Key files |
 | --- | --- | --- |
 | repo root | Hermes plugin package: manifest, thin entry point | `plugin.yaml`, `__init__.py` |
-| `skillkeeper/` | Implementation modules, bottom-up (no import cycles) | `config.py`, `ledger.py`, `commit.py`, `detect.py`, `report.py`, `notify.py`, `state.py`, `bootstrap.py`, `commands.py`, `i18n.py` |
+| `skillkeeper/` | Implementation modules, bottom-up (no import cycles) | `config.py`, `ledger.py`, `commit.py`, `detect.py`, `report.py`, `notify.py`, `state.py`, `bootstrap.py`, `commands.py`, `upstream.py`, `i18n.py` |
 | `skillkeeper/locales/` | Report copy (`en`, `zh-CN`, `zh-TW`, `zh-HK`) | `*.json` |
 | `skills/skillkeeper/` | Read-only skill registered with the plugin | `SKILL.md` |
+| `docs/` | Design notes that outlive the code | `upstream-hooks.md` |
+| `scripts/` | Operator tools, not imported by the plugin | `upstream_seams.py` |
 | `tests/` | pytest suites plus the isolated loader probe | `test_*.py`, `load_probe.py`, `support.py` |
 
 The repository root **is** the plugin package (`plugin.yaml` + `__init__.py` live there). Hermes
@@ -33,6 +35,8 @@ hermes-skillkeeper-plugin/
 ├── config.toml                   # local, gitignored; written once by post-install.sh
 ├── post-install.sh               # idempotent: config + enable
 ├── requirements-dev.txt          # pytest only
+├── docs/upstream-hooks.md        # Plan A: the upstream hook that would replace the private seams
+├── scripts/upstream_seams.py     # manual post-upgrade probe (the plugin also self-checks)
 ├── skillkeeper/
 │   ├── bootstrap.py              # hook wiring, single-flight worker, review/curator pipelines
 │   ├── commands.py               # /skillkeeper diff|report|config
@@ -44,6 +48,7 @@ hermes-skillkeeper-plugin/
 │   ├── notify.py                 # session → chat resolution, Feishu delivery
 │   ├── report.py                 # digest / diff / llm rendering, auto decision
 │   ├── state.py                  # atomic JSON state (cursor, last report, snapshots)
+│   ├── upstream.py               # public-seam probe (read-only, no Hermes imports)
 │   └── locales/                  # report copy, one file per language
 ├── skills/skillkeeper/SKILL.md   # read-only skill for the agent
 └── tests/                        # pytest + the subprocess loader probe
@@ -56,6 +61,7 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest -q                 # all suites, including the isolated loader probe
 hermes plugins validate .           # manifest + isolated register() + security scan
+python scripts/upstream_seams.py --hermes ~/.hermes/hermes-agent   # optional, same scan the plugin runs
 ```
 
 `tests/test_load_isolated.py` runs `tests/load_probe.py` in `python -I`, which drops cwd and
@@ -103,16 +109,19 @@ hermes -p <profile> plugins enable skillkeeper
    the report's sha.
 6. **Foreground edits are out of scope.** `actor=agent` ledger entries are neither committed nor
    reported; they stay in the working tree for the agent to commit itself.
-7. **No upstream changes.** The plugin only uses public hooks and `ctx`; `tools.skill_provenance` is
-   the single private seam (no public replacement exists) and it is probed once at registration so a
-   move shows up as a logged warning. `completion.mode = "idle"` is the fallback when the review
-   thread is renamed.
-8. **English only.** Code comments, docstrings, README/PLUGIN/AGENTS/CHANGELOG, `after-install.md`
-   and every comment in `config.example.toml` are English. The gate:
+7. **No upstream changes.** The plugin only uses public hooks and `ctx`. `tools.skill_provenance` and
+   the `bg-review` thread name are the only private seams; both are documented in
+   [docs/upstream-hooks.md](docs/upstream-hooks.md) with the upstream hook (Plan A) that would
+   replace them. `upstream.py` re-checks for that hook once per Hermes install on the first hook or
+   command and messages the operator when it appears — keep that probe read-only, off the hot path
+   (daemon thread), and idempotent per install identity. `completion.mode = "idle"` remains the
+   fallback when the review thread is renamed.
+8. **English only.** Code comments, docstrings, README/PLUGIN/AGENTS/CHANGELOG, `after-install.md`,
+   `docs/` and every comment in `config.example.toml` are English. The gate:
 
    ```bash
    git grep -nP '[\x{4e00}-\x{9fff}]' -- README.md PLUGIN.md AGENTS.md CHANGELOG.md \
-     after-install.md config.example.toml 'skillkeeper/*.py'
+     after-install.md docs config.example.toml 'skillkeeper/*.py' 'scripts/*.py'
    ```
 
    must return nothing. Chinese stays in `skillkeeper/locales/*.json`, in the skill's trigger
@@ -134,12 +143,15 @@ hermes -p <profile> plugins enable skillkeeper
 | --- | --- |
 | `test_commit.py` | fast path, blob surgery, delete/rename, CAS retry, concurrency, detached HEAD, missing blob |
 | `test_ledger.py` | entry slicing, path union, last-writer-wins, tombstones, out-of-tree paths |
-| `test_config.py` | defaults, deep merge, invalid values, commented template |
+| `test_config.py` | defaults, deep merge, invalid values, commented template, `git.mode` |
 | `test_detect.py` | thread vs idle completion, no early finish, event accumulation |
 | `test_report.py` | line counts, headings, action classification, auto thresholds, staged memory |
 | `test_notify.py` | chat resolution, retries, redaction |
 | `test_bootstrap.py` | session scoping, foreground exclusion, no-op second finish, memory-only run |
 | `test_curator.py` | run-window filtering, `.curator_state`, transitions, notify/git switches |
-| `test_pending.py` | 15-minute cap → pending, carry-over commit, completion modes, llm fallback |
+| `test_pending.py` | 15-minute cap → pending, carry-over commit, completion modes, git modes, llm fallback |
 | `test_commands.py` | `/skillkeeper diff|report|config`, entry reconstruction, error wrapping |
+| `test_upstream.py` | install root, identity (stamp/git/mtime), scan, public-seam selection |
+| `test_upstream_check.py` | one message per install, re-notify after an upgrade, quiet no-op |
+| `test_upstream_seams.py` | the CLI: clean tree exits 0, a new hook exits 1, bad path exits 2 |
 | `test_load.py` / `test_load_isolated.py` | registration and the real loader path |

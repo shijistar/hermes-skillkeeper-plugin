@@ -18,6 +18,8 @@ Version lives in `plugin.yaml`; entries are dated.
 - `/skillkeeper diff <sha>` accepts a full 40-character commit id.
 - `docs/upstream-hooks.md` records the upstream-hook design (Plan A) and
   `scripts/upstream_seams.py` checks an installed Hermes for it after an upgrade.
+- After an upgrade the plugin checks for that hook by itself on the first hook or
+  `/skillkeeper` command, and sends one message per install that exposes it.
 
 ## 2026-12-07
 

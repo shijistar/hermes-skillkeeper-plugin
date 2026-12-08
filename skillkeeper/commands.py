@@ -114,6 +114,9 @@ def render_config(runtime: Any) -> str:
 def make_handler(runtime: Any):
     def handler(raw_args: str) -> str:
         try:
+            checker = getattr(runtime, "_ensure_upstream_check", None)
+            if checker:
+                checker()  # once per process; also runs on a command-only session
             return handle(runtime, raw_args)
         except Exception as exc:  # noqa: BLE001 - a slash command must not raise
             return f"skillkeeper error: {exc}"
