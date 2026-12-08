@@ -6,3 +6,4 @@ config.toml
 build/
 *.egg-info/
 dist/
+.codegraph/
