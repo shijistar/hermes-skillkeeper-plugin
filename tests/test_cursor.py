@@ -300,3 +300,20 @@ def test_unknown_cursor_keeps_the_watermark() -> None:
     cursor, remaining = ledger.advance_cursor([{"id": "e9"}], "e1", ["e9"])
     assert cursor == "e1"
     assert remaining == ["e9"]
+
+
+def test_a_review_report_falls_back_to_force_chat(tmp_path: Path) -> None:
+    """A session with no Feishu row (CLI, sub-session) must not silently drop the report."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    sent: list[tuple[str, str]] = []
+    runtime._chat_resolver = lambda session_id: None          # nothing in the sessions table
+    runtime._sender = lambda chat, text: sent.append((chat, text))
+    runtime.cfg = {**runtime.cfg, "notify": {**runtime.cfg["notify"], "force_chat": "oc_fallback"}}
+    a = str(skills / "demo" / "a.md")
+    write_ledger(skills / ".curator_ledger.jsonl", [entry("e1", a, None, "sha-a1", session="A")])
+
+    runtime.tracker.on_skill("A", None)
+    assert runtime.finish_review("A")
+
+    assert sent and sent[0][0] == "oc_fallback"

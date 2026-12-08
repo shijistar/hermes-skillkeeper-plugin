@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import urllib.error
 from pathlib import Path
 
 from skillkeeper import notify
@@ -86,3 +87,46 @@ def test_send_text_without_credentials_is_silent(tmp_path: Path, monkeypatch) ->
 def test_redact_masks_long_tokens() -> None:
     raw = "token=abcdefghijklmnopqrstuvwxyz0123456789 end"
     assert "abcdefghijklmnopqrstuvwxyz0123456789" not in notify.redact(raw)
+
+
+def _http_error(code: int, msg: str) -> urllib.error.HTTPError:
+    import io
+    import json as _json
+
+    body = _json.dumps({"code": code, "msg": msg}).encode()
+    return urllib.error.HTTPError("https://open.feishu.cn/x", 400, "Bad Request", None, io.BytesIO(body))
+
+
+def test_send_text_retries_a_throttled_message(tmp_path: Path, monkeypatch) -> None:
+    """Feishu throttling arrives as HTTP 400 with code 99991400; one retry gets it through."""
+    monkeypatch.setenv("FEISHU_APP_ID", "cli_x")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "sec")
+    monkeypatch.setattr(notify.time, "sleep", lambda seconds: None)
+    attempts: list[int] = []
+
+    def fake_post(url: str, payload: dict, headers: dict | None = None) -> dict:
+        if "tenant_access_token" in url:
+            return {"code": 0, "tenant_access_token": "tok", "expire": 7200}
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise _http_error(99991400, "frequency limit")
+        return {"code": 0, "data": {"message_id": "om_retry"}}
+
+    assert notify.send_text("oc_abc", "hi", home=tmp_path, post=fake_post) == "om_retry"
+    assert len(attempts) == 2
+
+
+def test_send_text_does_not_retry_a_rejected_message(tmp_path: Path, monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FEISHU_APP_ID", "cli_x")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "sec")
+    attempts: list[int] = []
+
+    def fake_post(url: str, payload: dict, headers: dict | None = None) -> dict:
+        if "tenant_access_token" in url:
+            return {"code": 0, "tenant_access_token": "tok", "expire": 7200}
+        attempts.append(1)
+        raise _http_error(230002, "bot is not in the chat")
+
+    assert notify.send_text("oc_abc", "hi", home=tmp_path, post=fake_post) is None
+    assert len(attempts) == 1
+    assert "230002" in caplog.text and "bot is not in the chat" in caplog.text

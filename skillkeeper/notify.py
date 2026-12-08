@@ -152,6 +152,19 @@ def redact(text: str) -> str:
     return out
 
 
+# Feishu answers 400 with these codes when it is throttling, not when the payload is bad.
+_RETRY_CODES = {99991400, 11232}
+
+
+def _http_detail(exc: urllib.error.HTTPError) -> tuple[int | None, str]:
+    """The ``code``/``msg`` Feishu put in the body, which the exception message drops."""
+    try:
+        body = json.loads(exc.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return None, str(exc)
+    return body.get("code"), str(body.get("msg") or exc)
+
+
 def send_text(
     chat_id: str,
     text: str,
@@ -171,12 +184,22 @@ def send_text(
         "msg_type": "text",
         "content": json.dumps({"text": redact(text)[:4000]}, ensure_ascii=False),
     }
+    url = f"{_base_url(domain)}/open-apis/im/v1/messages?receive_id_type=chat_id"
+    headers = {"Authorization": f"Bearer {token}"}
     try:
-        data = post(
-            f"{_base_url(domain)}/open-apis/im/v1/messages?receive_id_type=chat_id",
-            payload,
-            {"Authorization": f"Bearer {token}"},
-        )
+        data = post(url, payload, headers)
+    except urllib.error.HTTPError as exc:
+        code, msg = _http_detail(exc)
+        if code not in _RETRY_CODES:
+            LOGGER.warning("skillkeeper: send failed: HTTP %s code=%s msg=%s", exc.code, code, msg)
+            return None
+        time.sleep(2.0)
+        try:
+            data = post(url, payload, headers)
+        except Exception as retry_exc:  # noqa: BLE001 - a report must never break the pipeline
+            LOGGER.warning("skillkeeper: send failed: HTTP %s code=%s msg=%s; retry: %s",
+                           exc.code, code, msg, retry_exc)
+            return None
     except Exception as exc:  # noqa: BLE001 - HTTPException must not escape into a pipeline
         LOGGER.warning("skillkeeper: send failed: %s", exc)
         return None

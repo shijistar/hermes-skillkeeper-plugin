@@ -281,7 +281,10 @@ def run_review(runtime: Any, session_id: str) -> str | None:
         commit_error=result.error,
         pending_dropped=pending_dropped,
     )
-    _notify(runtime, runtime._chat_resolver(session_id), text, kind="review")
+    chat_id = runtime._chat_resolver(session_id) or str(
+        config_mod.get(runtime.cfg, "notify.force_chat", "") or ""
+    )
+    _notify(runtime, chat_id or recent_chat(runtime), text, kind="review")
 
     settled_ok = not changes or not allowed or result.ok
     handled = ledger.ids_of(scoped)
