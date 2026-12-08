@@ -2,6 +2,33 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-09
+
+- **Ledger sweep (safety net).** Hooks are the fast path, not the only one: `post_tool_call` is a
+  bounded hook and Hermes runs it on a throwaway worker thread, and `on_skill_lifecycle` is not
+  guaranteed to carry the review thread either. A 30 s sweep now finishes any session whose
+  `actor=curator` entries are older than a 90 s grace period and still unsettled (bounded to the last
+  hour, so a fresh state file cannot set it walking the whole ledger). Foreground edits
+  (`actor=agent`) are never swept, and entries the curator pass owns stay with the curator pipeline.
+  New: `completion.sweep_seconds`, `sweep_grace_seconds`, `sweep_max_age_seconds`.
+- The sweep re-checks entries that merely *aged* into the grace period. Skipping a tick whenever the
+  ledger was byte-identical meant an entry written during the previous tick was never picked up.
+- `on_skill_lifecycle` in `auto` mode falls back to the quiet gap when the thread is not the review
+  thread, instead of dropping the event: Hermes runs the hook on `ThreadPoolExecutor-N` workers.
+- The digest shows every file and its headings; the old "hide headings when more than three files
+  changed" rule left real reports as a column of `+N/-N`. Limits live in `content.digest`
+  (`max_files`, `max_headings`, `0` = unlimited, the new default).
+- `content.mode = "diff"` honours `0` as "no limit" too (it used to mean "show nothing").
+- A reference file renders as `<skill>/references/<file>` instead of a bare basename, so a report
+  says which skill changed.
+- Reports are sent with the **profile's** Feishu app: a multiplexed gateway exports the root
+  `FEISHU_APP_ID`, and that app is not a member of the profile's chats (Feishu `230002 Bot/User can
+  NOT be out of the chat`). Credentials now come from `<profile>/.env`, then `<root>/.env`, then the
+  environment; a failed send logs the chat and the app id.
+- `debug.hooks = true` logs every hook with `is_background_review()` and the thread name.
+- New [docs/audit-plan.md](docs/audit-plan.md): design for `/skillkeeper audit` (ledger vs commit
+  reconciliation) and its daily cron. Not implemented yet.
+
 ## 2026-12-08
 
 - A disabled/unloaded plugin is now inert immediately: `on_unload` sets a closed flag and every hook,
