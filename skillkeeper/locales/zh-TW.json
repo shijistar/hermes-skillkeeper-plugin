@@ -25,5 +25,6 @@
   "commit.failed": "⚠️ 提交失敗，下一輪重試：{error}",
   "pending.dropped": "⚠️ 超過待補交上限，捨棄 {n} 條",
   "curator.window_unknown": "run.json 缺 started_at——僅報告，未提交",
-  "item.unreadable": "• {name}  （內容不可讀）"
+  "item.unreadable": "• {name}  （內容不可讀）",
+  "fallback.diff.note": "llm 不可用 → 僅原始 diff（{reason}）"
 }

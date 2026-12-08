@@ -255,7 +255,7 @@ def run_review(runtime: Any, session_id: str) -> str | None:
         )
     llm_summary, fallback = (None, "")
     skeleton = False
-    if mode == "llm" and str(config_mod.get(runtime.cfg, "content.mode")) != "diff":
+    if report.wants_summary(runtime.cfg, mode):
         llm_summary, fallback = _summarize(runtime, analysis, run, lang)
         if not llm_summary:
             skeleton = str(config_mod.get(runtime.cfg, "summary.llm_failure", "digest")) == "skip"

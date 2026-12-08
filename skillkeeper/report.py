@@ -173,6 +173,19 @@ def choose_mode(cfg: Mapping[str, Any], analysis: Analysis) -> tuple[str, str]:
     return "llm", details
 
 
+def wants_summary(cfg: Mapping[str, Any], mode: str) -> bool:
+    """Should this report ask the model for prose?
+
+    ``mode`` is what ``choose_mode`` picked; ``auto`` only answers "is the change small enough
+    to skip a model call", which is the wrong question once the raw diff is what gets shown.
+    """
+    summary_mode = str(cfg.get("summary", {}).get("mode") or "auto")
+    content_mode = str(cfg.get("content", {}).get("mode") or "summary")
+    if mode == "llm":
+        return True
+    return content_mode == "diff" and summary_mode != "digest"
+
+
 def _item_line(item: FileDiff, lang: str) -> str:
     path = Path(item.rel)
     if path.name == "SKILL.md":
@@ -245,6 +258,11 @@ def render_review(
         memory_lines, staged = _memory_lines(memory_items, lang)
 
     if content_mode == "diff" and skills and show_content:
+        if llm_summary:
+            lines.append(llm_summary.strip())
+            lines.append("")
+        elif fallback:
+            lines.append(i18n.t("fallback.diff.note", lang, reason=fallback))
         lines.extend(_render_diff(cfg, analysis, lang))
         lines.extend(memory_lines)
         if staged:

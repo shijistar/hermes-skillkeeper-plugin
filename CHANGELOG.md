@@ -4,6 +4,11 @@ Version lives in `plugin.yaml`; entries are dated.
 
 ## 2026-12-09
 
+- **Diff mode keeps the model summary.** `content.mode = "diff"` used to skip the model call
+  outright, so a long diff arrived with no explanation at all — and the `auto` thresholds had already
+  decided "two files, small" means "no prose needed". A diff now always gets prose unless
+  `summary.mode = "digest"` was set explicitly; the summary renders above the diff, and when the model
+  is unavailable the report says so (`llm unavailable → raw diff only`) instead of staying silent.
 - **Ledger sweep (safety net).** Hooks are the fast path, not the only one: `post_tool_call` is a
   bounded hook and Hermes runs it on a throwaway worker thread, and `on_skill_lifecycle` is not
   guaranteed to carry the review thread either. A 30 s sweep now finishes any session whose

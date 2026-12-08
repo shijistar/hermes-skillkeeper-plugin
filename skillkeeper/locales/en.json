@@ -25,5 +25,6 @@
   "commit.failed": "⚠️ commit failed, retried on the next run: {error}",
   "pending.dropped": "⚠️ {n} deferred run(s) dropped (over the 20 cap)",
   "curator.window_unknown": "run.json has no started_at — reported, not committed",
-  "item.unreadable": "• {name}  (content unavailable)"
+  "item.unreadable": "• {name}  (content unavailable)",
+  "fallback.diff.note": "llm unavailable → raw diff only ({reason})"
 }
