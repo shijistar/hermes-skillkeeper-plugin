@@ -12,7 +12,7 @@ and reports what changed to the active Feishu conversation.
 | `skillkeeper/` | Implementation modules, bottom-up (no import cycles) | `config.py`, `ledger.py`, `commit.py`, `detect.py`, `pipelines.py`, `report.py`, `notify.py`, `state.py`, `language.py`, `langdetect.py`, `bootstrap.py`, `commands.py`, `upstream.py`, `i18n.py` |
 | `skillkeeper/locales/` | Report copy (`en`, `zh-CN`, `zh-TW`, `zh-HK`) | `*.json` |
 | `skills/skillkeeper/` | Read-only skill registered with the plugin | `SKILL.md` |
-| `docs/` | Design notes that outlive the code | `upstream-hooks.md` |
+| `docs/` | Design notes that outlive the code | `upstream-hooks.md`, `side-effects.md` |
 | `scripts/` | Operator tools, not imported by the plugin | `upstream_seams.py` |
 | `tests/` | pytest suites plus the isolated loader probe | `test_*.py`, `load_probe.py`, `support.py` |
 

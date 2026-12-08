@@ -4,6 +4,15 @@ Version lives in `plugin.yaml`; entries are dated.
 
 ## 2026-12-08
 
+- A disabled/unloaded plugin is now inert immediately: `on_unload` sets a closed flag and every hook,
+  the worker and the language sampler return without doing anything. The host keeps wired callbacks
+  alive until a gateway restart, so without this the plugin could still commit after being removed.
+- New [docs/side-effects.md](docs/side-effects.md): every file the plugin writes or reads, every
+  network call and every in-process registration, plus the two-line cleanup that leaves the skills
+  repository exactly as it would be without the plugin.
+- The README no longer lists the foreground agent as a source the plugin manages (it never did:
+  `actor=agent` entries are ignored).
+
 - **Cursor semantics rewritten.** One global watermark plus a bounded settled-id set; a run settles
   only what it handled, the watermark stops at the first unsettled entry, and a failed commit settles
   nothing. Fixes the cross-session replay that produced empty commits, duplicate reports and a

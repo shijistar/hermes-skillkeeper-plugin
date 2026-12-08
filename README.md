@@ -14,7 +14,6 @@ own edits: those are left in the working tree on purpose.
 |---|---|---|
 | Background review (`bg-review`) | ✅ `chore(skills): background review …` | ✅ to the session chat |
 | Curator (archive / prune / consolidation) | ✅ `chore(curator): N stale, …` | ✅ to `notify.force_chat` or the most recent Feishu chat |
-| Foreground agent `skill_manage` | ❌ left alone | ❌ |
 
 When the skills directory is not a git repository (and `git.mode = "auto"`, the default), the
 reports still go out and carry a `not a git repository` line instead of a commit id.
@@ -107,8 +106,13 @@ auto→digest (2 files, +24/-2)
 ```bash
 hermes plugins disable skillkeeper
 hermes plugins remove skillkeeper
+rm -rf ~/.hermes/profiles/<profile>/plugin-data/skillkeeper
+rm -f  ~/.hermes/profiles/<profile>/skills/.git/skillkeeper-index \
+       ~/.hermes/profiles/<profile>/skills/.git/skillkeeper.lock
 ```
 
 Commits already made are ordinary git history — revert them with `git revert`. The plugin's own
 state lives under the profile's `plugin-data/skillkeeper/`; deleting that directory resets the
-cursor and the curator snapshot.
+cursor, the settled-id set, the curator snapshot and the language memory. Everything the plugin
+writes, reads and registers is listed in [docs/side-effects.md](docs/side-effects.md) — it touches
+nothing outside the skills repository, its own data directory and the Feishu API.

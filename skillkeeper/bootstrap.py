@@ -59,6 +59,9 @@ class Skillkeeper:
         )
         self._worker: threading.Thread | None = None
         self._stop = threading.Event()
+        # Set by stop() (ctx.on_unload). The host leaves wired hooks in place until a
+        # gateway restart, so every entry point must stay inert from here on.
+        self._closed = False
         self._run_started_at: dict[str, float] = {}
         self._pending_curator: list[dict[str, Any]] = []
         self._upstream_lock = threading.Lock()
@@ -137,7 +140,7 @@ class Skillkeeper:
 
     # -- hooks -----------------------------------------------------------
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
-        if not session_id:
+        if self._closed or not session_id:
             return
         self._ensure_upstream_check()
         if str(config_mod.get(self.cfg, "completion.mode", "auto")) == "idle":
@@ -149,7 +152,7 @@ class Skillkeeper:
     def on_memory_event(
         self, *, session_id: str, target: str, text: str, staged: bool = False
     ) -> None:
-        if not session_id:
+        if self._closed or not session_id:
             return
         self._ensure_upstream_check()
         self._run_started_at.setdefault(session_id, self.clock())
@@ -157,6 +160,8 @@ class Skillkeeper:
         self._ensure_worker()
 
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
+        if self._closed:
+            return
         self._ensure_upstream_check()
         self._pending_curator.append(dict(payload))
         self._ensure_worker()
@@ -170,7 +175,7 @@ class Skillkeeper:
         session_id: str = "",
     ) -> None:
         """Remember which language the user writes in (``notify.language = auto``)."""
-        if (platform or "").lower() != "feishu" or parent_session_id:
+        if self._closed or (platform or "").lower() != "feishu" or parent_session_id:
             return
         text = _message_text(user_message).strip()
         if not text:
@@ -236,6 +241,8 @@ class Skillkeeper:
 
     # -- worker ----------------------------------------------------------
     def _ensure_worker(self) -> None:
+        if self._closed:
+            return
         if self._worker and self._worker.is_alive():
             return
         self._stop.clear()
@@ -251,6 +258,7 @@ class Skillkeeper:
             time.sleep(POLL_INTERVAL)
 
     def stop(self) -> None:
+        self._closed = True
         self._stop.set()
         try:
             self.flush()
@@ -267,6 +275,8 @@ class Skillkeeper:
         self.state.mutate(lambda stored: stored.update(recent_sessions=recent))
 
     def poll(self) -> None:
+        if self._closed:
+            return
         for payload in list(self._pending_curator):
             self._pending_curator.remove(payload)
             self.run_curator(payload)

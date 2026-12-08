@@ -95,3 +95,19 @@ def test_unsynced_index_paths_survive_a_restart(tmp_path: Path) -> None:
 
     restarted = make_runtime(tmp_path)  # same home and plugin dir
     assert restarted.state.load()["unsynced_paths"] == ["demo/a.md", "demo/b.md"]
+
+
+def test_a_stopped_runtime_is_inert(tmp_path: Path) -> None:
+    """The host keeps wired hooks after unload; from stop() on they must do nothing."""
+    runtime = make_runtime(tmp_path)
+    runtime.stop()
+
+    runtime.on_skill_event(session_id="s1", thread=None)
+    runtime.on_memory_event(session_id="s1", target="memory", text="x")
+    runtime.on_curator_run({"run_dir": str(tmp_path)})
+    runtime.sample_language(user_message="你好", platform="feishu", session_id="s1")
+    runtime.poll()
+
+    assert runtime._worker is None  # no worker was started back up
+    assert runtime.tracker.pop("s1") is None  # nothing was recorded
+    assert runtime.state.load().get("langs") is None
