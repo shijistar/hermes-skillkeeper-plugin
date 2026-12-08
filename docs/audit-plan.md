@@ -79,7 +79,48 @@
 
 判定成本：24h 窗口通常 <10 个提交、<40 个文件，`git cat-file blob` + sha256 毫秒级。
 
-## 6. 实现方案（混合 A+B）
+## 6. trailer 让对账从「推断」变成「核对」
+
+### 6.1 格式
+
+每个自动提交追加重复键（`git interpret-trailers --parse` 可直接读）：
+
+```
+chore(skills): background review — 7 patch (hermes-plugin-feature-development)
+
+Auto-committed from .curator_ledger.jsonl (7 entries).
+
+Skillkeeper-Entry: fd5d0b823148
+Skillkeeper-Entry: 2dbcaef4a712
+Skillkeeper-Entry: 9c1f0a7d33e1
+Skillkeeper-Session: 20261208_170919_36a8bbd9
+```
+
+选重复键而不是一行逗号分隔：条目数可能到 25，重复键不会撑爆一行，也便于 `interpret-trailers` 解析。
+
+### 6.2 trailer 提交的核对算法
+
+对每个带 trailer 的提交 C（父提交 P）：
+
+1. **条目存在**：每个 id 必须在账本里找得到。缺失 → 🔴（篡改/写错）。
+2. **内容一致**：对 trailer 里每条目的 `after[].path`，取**该路径在 trailer 列表中的最后一条**的 `after.sha256`，与 `git cat-file blob C:path` 的 sha256 比较。不等 → 🔴（提交内容 ≠ 账本说的内容）。
+3. **前像一致**：条目的 `before.sha256` 应与 `P:path` 的 blob 一致；不一致说明父提交不是它以为的基础 → 🟠（可能被 rebase/手工改动）。
+4. **无夹带**：C 的变更路径集合必须等于 trailer 条目引用的路径集合。多出来的路径 → 🔴（混入无关修改）。
+5. **已结算**：trailer 里所有 id 必须出现在 `state.settled_ids`。缺失 → 🟠（提交了但没记账结清）。
+6. **归属确定**：这条提交的归属标注为 `exact`。
+
+### 6.3 三类提交，审计范围不同
+
+| 类别 | 识别 | 是否对账 |
+|---|---|---|
+| 插件提交（新） | 有 `Skillkeeper-Entry:` trailer | ✅ 全部 6 项核对 |
+| 插件提交（历史） | 无 trailer，消息前缀 `chore(skills): background review —` | ✅ 但标注 `inferred`，只做终态对账 |
+| 前台 agent 提交 | 内容匹配 `actor=agent` 条目 | ❌ 不对账（合法） |
+| 无法归类 | 两边都不匹配 | ❌ 不对账，仅计数 |
+
+**一个必须保留的例外**：如果某条提交的消息前缀像插件提交、却**没有 trailer**，说明插件在用旧版本或 trailer 写入失败 —— 这是"插件自身坏了"的信号，必须报一次（🟠，同前缀只报一条，不逐条刷屏）。否则插件坏掉后审计会集体"看不见"，正是不该发生的事。
+
+## 7. 实现方案（混合 A+B）
 
 ### B：提交加 trailer（对未来精确）
 
@@ -104,7 +145,7 @@ Skillkeeper-Session: 20261208_170919_36a8bbd9
 
 不做"自动补提交"：审计要能独立验证提交，自己修自己就失去意义。发现问题由用户确认后再触发提交。
 
-## 7. 命令形态
+## 8. 命令形态
 
 ```
 /skillkeeper audit                       # 默认最近 24h
@@ -128,7 +169,7 @@ Skillkeeper-Session: 20261208_170919_36a8bbd9
 
 `--json` 供 cron 与人共读。
 
-## 8. 定时审计
+## 9. 定时审计
 
 用 Hermes cron（不用插件内置线程：网关重启即丢、难观测）。
 
@@ -141,7 +182,7 @@ Skillkeeper-Session: 20261208_170919_36a8bbd9
 | 审计自身失败 | 必须显式告警（"审计运行失败"），不得静默当作通过 |
 | 日志 | `<plugin-data>/audit/YYYY-MM-DD.json`（保留原始结论，供趋势/复盘） |
 
-## 9. 待实现清单
+## 10. 待实现清单
 
 - [ ] `skillkeeper/audit.py`（窗口解析、三向索引、6 类检查、文本/JSON 渲染）
 - [ ] `commands.py` 接线 `audit` 子命令
@@ -151,7 +192,7 @@ Skillkeeper-Session: 20261208_170919_36a8bbd9
 - [ ] `PLUGIN.md`、`README.md` 补命令与语义说明
 - [ ] 真机验证：手工制造一次"漏提交"（不发钩子）确认能被审计抓到
 
-## 10. 风险
+## 11. 风险
 
 - 账本保留上限 5 MB（约 8–9 个月），超出窗口的历史无法审计 → 报告需标注有效覆盖范围。
 - 内容哈希反查在"同一内容被多个提交包含"时给出一对多归属 → 标 `inferred`，不判错。
