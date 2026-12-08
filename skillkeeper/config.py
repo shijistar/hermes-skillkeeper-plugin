@@ -42,6 +42,9 @@ DEFAULTS: dict[str, Any] = {
         # (bounded hooks run on a throwaway worker thread). 0 disables the sweep.
         "sweep_seconds": 30.0,
         "sweep_grace_seconds": 90.0,
+        # Only look this far back: a fresh state sees the whole ledger as unsettled and
+        # sweeping years of history would stall the thread.
+        "sweep_max_age_seconds": 3600.0,
     },
 }
 

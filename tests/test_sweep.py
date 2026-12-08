@@ -7,10 +7,14 @@ from pathlib import Path
 from tests.test_cursor import entry, make_runtime, write_ledger
 
 
-def with_grace(runtime, seconds: float):
+def with_grace(runtime, seconds: float, max_age: float = 10 ** 7):
     runtime.cfg = {
         **runtime.cfg,
-        "completion": {**runtime.cfg["completion"], "sweep_grace_seconds": seconds},
+        "completion": {
+            **runtime.cfg["completion"],
+            "sweep_grace_seconds": seconds,
+            "sweep_max_age_seconds": max_age,
+        },
     }
     return runtime
 
@@ -67,3 +71,25 @@ def test_sweep_does_not_recommit_what_it_settled(tmp_path: Path) -> None:
     runtime.sweep()
 
     assert commits == [{"demo/a.md": "sha-a1"}]
+
+
+def test_sweep_ignores_entries_older_than_its_horizon(tmp_path: Path) -> None:
+    """A fresh state file sees the whole ledger; old sessions must not stall the sweep."""
+    commits: list[dict] = []
+    skills, runtime = make_runtime(tmp_path, commits)
+    runtime.cfg = {
+        **runtime.cfg,
+        "completion": {
+            **runtime.cfg["completion"],
+            "sweep_grace_seconds": 0,
+            "sweep_max_age_seconds": 60,
+        },
+    }
+    write_ledger(
+        skills / ".curator_ledger.jsonl",
+        [entry("e1", str(skills / "demo" / "a.md"), None, "sha-a1", session="A")],
+    )
+
+    runtime.sweep()  # the fixture entry is a day old
+
+    assert commits == []

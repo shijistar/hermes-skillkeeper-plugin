@@ -75,7 +75,8 @@ review thread to watch, and some review writes raise no lifecycle event at all.
 
 A daemon thread re-reads the ledger every `completion.sweep_seconds` (30 s) and finishes any
 session whose `actor=curator` entries are older than `completion.sweep_grace_seconds` (90 s) and
-still unsettled. Foreground edits (`actor=agent`) are never swept, and entries the curator pass
+still unsettled, within `completion.sweep_max_age_seconds` (1 h) so a fresh state file cannot set
+it walking the whole ledger. Foreground edits (`actor=agent`) are never swept, and entries the curator pass
 owns (no session id) stay with the curator pipeline. Both knobs live in `config.toml`.
 
 The settled-id set is bounded at 2000 ids. If more than that is unsettled at once (many deferred

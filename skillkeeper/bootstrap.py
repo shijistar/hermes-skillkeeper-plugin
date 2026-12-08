@@ -231,6 +231,7 @@ class Skillkeeper:
         data = self.state.load()
         settled = {str(item) for item in data.get("settled_ids") or []}
         grace = float(config_mod.get(self.cfg, "completion.sweep_grace_seconds", 90.0))
+        max_age = float(config_mod.get(self.cfg, "completion.sweep_max_age_seconds", 3600.0))
         now = time.time()
         candidates: dict[str, float] = {}
         for entry in ledger.read_entries(self.ledger_path):
@@ -241,8 +242,9 @@ class Skillkeeper:
             if str(entry.get("action") or "") in pipelines._ARCHIVE_ACTIONS:
                 continue  # the curator's own window owns archives
             ts = pipelines._parse_ts(entry.get("ts"))
-            if ts is None or now - ts.timestamp() < grace:
-                continue  # still being written
+            age = now - ts.timestamp() if ts is not None else -1.0
+            if age < grace or age > max_age:
+                continue  # still being written, or old enough that a hook problem is moot
             session_id = str((entry.get("evidence") or {}).get("session_id") or "")
             if not session_id or self.tracker.has(session_id):
                 continue  # no session (curator pass) or a hook is already tracking it

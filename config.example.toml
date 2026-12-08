@@ -58,6 +58,9 @@ idle_seconds = 20.0
 sweep_seconds = 30.0
 # An entry younger than this may still be part of a review that is still writing.
 sweep_grace_seconds = 90.0
+# Only entries younger than this are swept: a fresh state file sees the whole ledger as
+# unsettled, and sweeping years of history would stall the thread.
+sweep_max_age_seconds = 3600.0
 
 [debug]
 # Log every hook the plugin receives (name, is_background_review, thread) — one INFO line
