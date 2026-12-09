@@ -215,6 +215,7 @@ def render_review(
     pending: int = 0,
     llm_summary: str | None = None,
     fallback: str = "",
+    llm_warning: str | None = None,
     no_repo: bool = False,
     commit_error: str = "",
     pending_dropped: int = 0,
@@ -242,6 +243,11 @@ def render_review(
         elif fallback:
             key = "fallback.diff.note" if content_mode == "diff" else "fallback.digest.note"
             lines.append(i18n.t(key, lang, reason=fallback))
+        if llm_warning:
+            # Why the summary did not use its slot — actionable, so it goes in the report and
+            # not only in the log.
+            lines.append(llm_warning.strip())
+            lines.append("")
         if content_mode == "diff":
             lines.extend(_render_diff(cfg, analysis, lang))
         else:

@@ -2,6 +2,21 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-10
+
+**Fixed:** a background report no longer says `llm 不可用` when the review runs inside a
+multiplexed gateway. The registries that hold a plugin's auxiliary tasks are per Hermes home, and
+the host takes that home from a context variable a fresh worker thread does not inherit: the
+summary runs on the plugin's own pool, so it resolved the gateway's root home and could not find
+the `skillkeeper_report` slot registered a moment earlier under the profile — the host answered
+`cannot route through auxiliary task 'skillkeeper_report'`, and the note was dropped. The call now
+runs with the plugin's profile home pinned, so registration and lookup land in one registry.
+A host that refuses the key anyway no longer costs the note: the call is retried once on the plain
+route (without the reasoning switch), and **the report says so** — a warning line names the reason
+and the `_SLOT_REFUSAL` matcher to update, so a reworded host refusal surfaces in the push instead
+of failing silently. A failure that looks like a refusal but no longer matches that matcher gets its
+own warning line, pointing at the same key.
+
 ## 2026-12-09 — 0.6.2
 
 **New:** `summary.reasoning = "off" | "default" | "minimal" | "low" | "medium" | "high"`

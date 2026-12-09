@@ -164,10 +164,33 @@ def _transitions(previous: Mapping[str, str], current: Mapping[str, str]) -> lis
     return changes[:6]
 
 
-def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> tuple[str | None, str]:
+def _slot_note(runtime: Any, lang: str) -> str | None:
+    """The report line that explains a summary which did not use its auxiliary slot.
+
+    Printed with the note (or instead of it) so a host that refuses the task key — or reworded
+    that refusal past the plugin's matcher — shows up in the report instead of only in a log.
+    """
+    from .bootstrap import STATUS_REFUSED, STATUS_UNMATCHED  # bootstrap imports this module
+
+    status = getattr(runtime, "llm_status", None) or {}
+    refused = status.pop(STATUS_REFUSED, "")
+    unmatched = status.pop(STATUS_UNMATCHED, "")
+    # The host's message ends with an em dash before its (truncated) explanation: drop it so the
+    # report line does not stop on a dangling separator.
+    reason = (refused or unmatched)[:120].strip().rstrip("—-").strip()
+    if refused:
+        return i18n.t("summary.slot_refused", lang, reason=reason)
+    if unmatched:
+        return i18n.t("summary.slot_unmatched", lang, reason=reason)
+    return None
+
+
+def _summarize(
+    runtime: Any, analysis: report.Analysis, run: Any, lang: str
+) -> tuple[str | None, str, str | None]:
     global _LLM_INFLIGHT
     if runtime._llm is None:
-        return None, "llm disabled"
+        return None, "llm disabled", None
     prompt = llm_prompt(analysis, run, lang)
     # The explicit timeout below wins over the one baked into the registered slot; the slot
     # copy still lets `auxiliary.skillkeeper_report.timeout` move the default for other callers.
@@ -183,10 +206,10 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
         text = future.result(timeout=timeout + _LLM_DEADLINE_MARGIN)
     except concurrent.futures.TimeoutError:
         LOGGER.info("skillkeeper: llm summary timed out; %d call(s) still running", _LLM_INFLIGHT)
-        return None, "timeout"
+        return None, "timeout", _slot_note(runtime, lang)
     except Exception as exc:  # noqa: BLE001 - any provider failure degrades to digest
-        return None, str(exc)[:80]
-    return (str(text).strip() or None), ("" if text else "empty response")
+        return None, str(exc)[:80], _slot_note(runtime, lang)
+    return (str(text).strip() or None), ("" if text else "empty response"), _slot_note(runtime, lang)
 
 
 def _llm_done(_future: Any) -> None:
@@ -272,9 +295,9 @@ def run_review(runtime: Any, session_id: str) -> str | None:
 
     analysis = report.analyse(scoped, runtime.skills, runtime.home)
     lang = runtime.language(session_id)
-    llm_summary, fallback = (None, "")
+    llm_summary, fallback, llm_warning = (None, "", None)
     if analysis.files and report.summary_enabled(runtime.cfg):
-        llm_summary, fallback = _summarize(runtime, analysis, run, lang)
+        llm_summary, fallback, llm_warning = _summarize(runtime, analysis, run, lang)
     carried = sum(
         1
         for item in scoped
@@ -289,6 +312,7 @@ def run_review(runtime: Any, session_id: str) -> str | None:
         pending=carried,
         llm_summary=llm_summary,
         fallback=fallback,
+        llm_warning=llm_warning,
         no_repo=no_repo and bool(changes),
         commit_error=result.error,
         pending_dropped=pending_dropped,

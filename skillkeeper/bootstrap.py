@@ -6,6 +6,7 @@ turns Hermes events into work, keeps the worker alive, and owns the knobs
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -70,6 +71,8 @@ class Skillkeeper:
         # the reasoning level and the timeout. Filled by start_aux_slot(); empty when the
         # host has no such API, in which case the summary simply keeps the default route.
         self.aux_slot: dict[str, Any] = {"task": None}
+        # Why the last summary call skipped the slot, so the report can say it out loud.
+        self.llm_status: dict[str, str] = {}
         self._aux_defaults: dict[str, Any] | None = None
         self._ctx = ctx
         self._chat_resolver = chat_resolver or (
@@ -486,6 +489,46 @@ def _parse_memory(args: Any, result: Any) -> tuple[str, str, bool]:
 
 AUX_TASK_KEY = "skillkeeper_report"
 
+# The host's refusal when a plugin asks for a task key it "did not register": it answered the
+# lookup from a registry that never saw this plugin's registration (see ``_scoped_home``).
+_SLOT_REFUSAL = "cannot route through auxiliary task"
+# Anything a refusal tends to say. A failure that matches one of these but not ``_SLOT_REFUSAL``
+# is reported as "the host reworded the refusal", so the matcher gets fixed instead of the note
+# quietly disappearing.
+_REFUSAL_HINTS = ("auxiliary task", "task routing", "did not register", "route through")
+STATUS_REFUSED = "slot_refused"
+STATUS_UNMATCHED = "slot_refusal_unmatched"
+
+
+def _remember(status: dict[str, str] | None, key: str, reason: str) -> None:
+    """Record why the slot route was not used, for the note the report prints."""
+    if status is not None:
+        status[key] = reason[:160]
+
+
+@contextlib.contextmanager
+def _scoped_home(home: Path | str | None):
+    """Pin *home* while the host resolves the plugin registries.
+
+    Registries are per Hermes home, and the host takes the home from a context variable that a
+    fresh worker thread does not inherit. The summary runs on ``_LLM_POOL``, so in a multiplexed
+    gateway (``HERMES_HOME`` at the root, this plugin loaded under the profile) the call looks up
+    the root registry, cannot find the slot registered a moment earlier, and refuses the task
+    key. Pinning the profile home around the call keeps both sides on one registry.
+
+    No-op when the host exposes no helper: an older host simply keeps its old behaviour.
+    """
+    try:
+        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+    except Exception:  # noqa: BLE001 - module absent/moved: fall through to an unpinned call
+        yield
+        return
+    token = set_hermes_home_override(str(home))
+    try:
+        yield
+    finally:
+        reset_hermes_home_override(token)
+
 
 def _reasoning_extra(cfg: dict[str, Any]) -> dict[str, Any]:
     """``summary.reasoning`` as the request-body fragment the host auxiliary slot carries.
@@ -538,21 +581,55 @@ def _register_aux_task(ctx: Any, cfg: dict[str, Any]) -> str | None:
     return AUX_TASK_KEY
 
 
-def _ctx_llm(ctx: Any, slot: dict[str, Any] | None = None) -> Callable[[str, float], str | None] | None:
+def _ctx_llm(
+    ctx: Any,
+    slot: dict[str, Any] | None = None,
+    home: Path | str | None = None,
+    status: dict[str, str] | None = None,
+) -> Callable[[str, float], str | None] | None:
+    """The summary call: the host's ``complete()``, on this plugin's home and task slot.
+
+    ``home`` pins the profile for the call (``_scoped_home``), so the slot key resolves in the
+    registry that holds it even when the call runs on a worker thread of a multiplexed gateway.
+    ``status`` receives why the slot route was not used, so the report can say so instead of
+    only a log line.
+    """
     llm = getattr(ctx, "llm", None)
     complete = getattr(llm, "complete", None)
     if complete is None:
         return None
 
     def call(prompt: str, timeout: float) -> str | None:
+        messages = [{"role": "user", "content": prompt}]
         kwargs: dict[str, Any] = {
             "timeout": max(1.0, float(timeout)),
             "purpose": "skillkeeper-report",
         }
+        if status is not None:
+            status.clear()
         task = (slot or {}).get("task")
         if task:
             kwargs["task"] = task
-        result = complete([{"role": "user", "content": prompt}], **kwargs)
+        try:
+            with _scoped_home(home):
+                result = complete(messages, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - only a refused slot is retried, see below
+            reason = str(exc)
+            if "task" not in kwargs:
+                raise
+            if _SLOT_REFUSAL not in reason:
+                # A refusal the matcher no longer recognises (host reworded it): the note still
+                # fails, but the report says why so the wording can be updated.
+                if any(hint in reason.lower() for hint in _REFUSAL_HINTS):
+                    _remember(status, STATUS_UNMATCHED, reason)
+                raise
+            # The host refused the task key itself. The note matters more than the reasoning
+            # switch: keep the report by rerunning on the plain route, and say so in the log.
+            LOGGER.warning("skillkeeper: host refused the summary slot (%s); retrying without it", exc)
+            _remember(status, STATUS_REFUSED, reason)
+            kwargs.pop("task", None)
+            with _scoped_home(home):
+                result = complete(messages, **kwargs)
         return str(getattr(result, "text", "") or "")
 
     return call
@@ -587,7 +664,7 @@ def register(ctx: Any) -> None:
     runtime = Skillkeeper(home=home, plugin_dir=plugin_dir, ctx=ctx)
     # The closure reads the slot on every call, so the registration below lands before the
     # first report without re-creating the runtime.
-    runtime._llm = _ctx_llm(ctx, runtime.aux_slot)
+    runtime._llm = _ctx_llm(ctx, runtime.aux_slot, home, runtime.llm_status)
     runtime.start_aux_slot()
 
     # The only private seam in this plugin: Hermes exposes no public "am I in a background

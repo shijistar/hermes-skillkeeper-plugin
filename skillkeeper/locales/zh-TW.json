@@ -26,5 +26,7 @@
   "curator.window_unknown": "run.json 缺 started_at——僅報告，未提交",
   "item.unreadable": "• {name}  （內容不可讀）",
   "fallback.diff.note": "llm 不可用 → 僅原始 diff（{reason}）",
-  "fallback.digest.note": "llm 不可用 → 僅清單（{reason}）"
+  "fallback.digest.note": "llm 不可用 → 僅清單（{reason}）",
+  "summary.slot_refused": "⚠️ 摘要未走槽位：宿主拒絕了任務鍵（{reason}），reasoning/逾時設定本次未生效。若宿主改寫了這句提示，請更新 skillkeeper 的 `_SLOT_REFUSAL`。",
+  "summary.slot_unmatched": "⚠️ 摘要疑似因「未註冊的輔助任務」被拒（{reason}），但文案已不匹配 skillkeeper 的判斷——請更新 `_SLOT_REFUSAL`。"
 }

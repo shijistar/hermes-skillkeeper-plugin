@@ -26,5 +26,7 @@
   "curator.window_unknown": "run.json has no started_at — reported, not committed",
   "item.unreadable": "• {name}  (content unavailable)",
   "fallback.diff.note": "llm unavailable → raw diff only ({reason})",
-  "fallback.digest.note": "llm unavailable → digest only ({reason})"
+  "fallback.digest.note": "llm unavailable → digest only ({reason})",
+  "summary.slot_refused": "⚠️ The summary skipped its slot: the host refused the task key ({reason}), so reasoning/timeout settings did not apply. If the host reworded that refusal, update `_SLOT_REFUSAL` in skillkeeper.",
+  "summary.slot_unmatched": "⚠️ The summary call looks refused as an unregistered auxiliary task ({reason}), which no longer matches skillkeeper's check — update `_SLOT_REFUSAL`."
 }
