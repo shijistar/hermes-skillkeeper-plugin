@@ -66,6 +66,12 @@ class Skillkeeper:
         self._sender = sender or (lambda chat, text: notify.send_text(chat, text, home=self.home))
         self._committer = committer or self._default_committer
         self._llm = llm
+        # The host's auxiliary-task slot carries what `ctx.llm.complete()` cannot express:
+        # the reasoning level and the timeout. Filled by start_aux_slot(); empty when the
+        # host has no such API, in which case the summary simply keeps the default route.
+        self.aux_slot: dict[str, Any] = {"task": None}
+        self._aux_defaults: dict[str, Any] | None = None
+        self._ctx = ctx
         self._chat_resolver = chat_resolver or (
             lambda session_id: notify.resolve_chat_id(session_id, home=self.home)
         )
@@ -102,6 +108,20 @@ class Skillkeeper:
         idle = self._idle_seconds()
         if self.tracker.idle_seconds != idle:
             self.tracker.set_idle_seconds(idle)
+        if _aux_defaults(self.cfg) != self._aux_defaults:
+            self.start_aux_slot()
+
+    def start_aux_slot(self) -> None:
+        """Register (or re-register) the auxiliary slot the summary call routes through.
+
+        ``reasoning`` and ``llm_timeout_seconds`` live on the slot because the plugin LLM
+        API has no per-call parameter for either. Re-registering the same key from the same
+        plugin is allowed by the host, which is how a config edit lands without a restart.
+        """
+        if self._ctx is None:
+            return
+        self._aux_defaults = _aux_defaults(self.cfg)
+        self.aux_slot["task"] = _register_aux_task(self._ctx, self.cfg)
 
     def language(self, session_id: str) -> str:
         configured = str(config_mod.get(self.cfg, "notify.language", "auto"))
@@ -464,18 +484,75 @@ def _parse_memory(args: Any, result: Any) -> tuple[str, str, bool]:
     return target, " / ".join(pieces)[:300], staged
 
 
-def _ctx_llm(ctx: Any) -> Callable[[str, float], str | None] | None:
+AUX_TASK_KEY = "skillkeeper_report"
+
+
+def _reasoning_extra(cfg: dict[str, Any]) -> dict[str, Any]:
+    """``summary.reasoning`` as the request-body fragment the host auxiliary slot carries.
+
+    ``off`` is the nested switch because that is the shape every OpenAI-compatible endpoint
+    honours; a named level goes top-level because the nested one is ignored by gateways that
+    only read ``reasoning_effort``.
+    """
+    level = str(config_mod.get(cfg, "summary.reasoning", "off")).strip().lower()
+    if level in {"off", "none", "disabled", "false"}:
+        return {"reasoning": {"enabled": False}}
+    if level in {"", "default", "auto"}:
+        return {}
+    return {"reasoning_effort": level}
+
+
+def _aux_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
+    """What the registered slot would look like — compared on reload to skip a re-register."""
+    defaults: dict[str, Any] = {
+        "provider": "auto",
+        "model": "",
+        "timeout": float(config_mod.get(cfg, "summary.llm_timeout_seconds", 35.0)),
+    }
+    extra = _reasoning_extra(cfg)
+    if extra:
+        defaults["extra_body"] = extra
+    return defaults
+
+
+def _register_aux_task(ctx: Any, cfg: dict[str, Any]) -> str | None:
+    """Register the summary's auxiliary slot; ``None`` when the host has no such API.
+
+    A host without ``register_auxiliary_task`` is not an error: the call still works, it
+    just runs with the provider defaults, so ``summary.reasoning`` is logged as ignored.
+    """
+    register = getattr(ctx, "register_auxiliary_task", None)
+    if not callable(register):
+        LOGGER.info("skillkeeper: host has no register_auxiliary_task; summary.reasoning is ignored")
+        return None
+    try:
+        register(
+            AUX_TASK_KEY,
+            display_name="Skillkeeper report",
+            description="Writes the note above a background-review report",
+            defaults=_aux_defaults(cfg),
+        )
+    except Exception:  # noqa: BLE001 - a host change must not disable the report itself
+        LOGGER.warning("skillkeeper: could not register the report slot", exc_info=True)
+        return None
+    return AUX_TASK_KEY
+
+
+def _ctx_llm(ctx: Any, slot: dict[str, Any] | None = None) -> Callable[[str, float], str | None] | None:
     llm = getattr(ctx, "llm", None)
     complete = getattr(llm, "complete", None)
     if complete is None:
         return None
 
     def call(prompt: str, timeout: float) -> str | None:
-        result = complete(
-            [{"role": "user", "content": prompt}],
-            timeout=max(1.0, float(timeout)),
-            purpose="skillkeeper-report",
-        )
+        kwargs: dict[str, Any] = {
+            "timeout": max(1.0, float(timeout)),
+            "purpose": "skillkeeper-report",
+        }
+        task = (slot or {}).get("task")
+        if task:
+            kwargs["task"] = task
+        result = complete([{"role": "user", "content": prompt}], **kwargs)
         return str(getattr(result, "text", "") or "")
 
     return call
@@ -507,7 +584,11 @@ def register(ctx: Any) -> None:
     """Wire the hooks. Everything here is defensive: a broken plugin must not hurt Hermes."""
     home = profile_home(ctx)
     plugin_dir = Path(__file__).resolve().parent.parent
-    runtime = Skillkeeper(home=home, plugin_dir=plugin_dir, ctx=ctx, llm=_ctx_llm(ctx))
+    runtime = Skillkeeper(home=home, plugin_dir=plugin_dir, ctx=ctx)
+    # The closure reads the slot on every call, so the registration below lands before the
+    # first report without re-creating the runtime.
+    runtime._llm = _ctx_llm(ctx, runtime.aux_slot)
+    runtime.start_aux_slot()
 
     # The only private seam in this plugin: Hermes exposes no public "am I in a background
     # review" API. Probe it once so an upgrade that moves the module is visible in the log

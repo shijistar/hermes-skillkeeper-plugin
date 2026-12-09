@@ -43,7 +43,8 @@ The keys that matter:
 | `content.mode` | `diff` | `diff` pastes the raw diff; `digest` renders file list + headings |
 | `content.diff.style` | `unified` | `word` marks only the words that changed (`[-old-]{+new+}`); a full rewrite falls back to two lines |
 | `summary.enabled` | `true` | let the model reorganise the body into prose, in the session language |
-| `summary.llm_timeout_seconds` | `8` | wall-clock cap, including the wait for an auxiliary slot |
+| `summary.reasoning` | `off` | `off` / `default` / `minimal` / `low` / `medium` / `high`; `off` is the only stable setting (thinking added 2-5x latency in testing) |
+| `summary.llm_timeout_seconds` | `35` | wall-clock cap, including the wait for an auxiliary slot |
 | `notify.review` / `notify.curator` | `true` / `true` | send the respective report |
 | `notify.include_content` | `true` | show skill/memory text in the message (turn off for group chats) |
 | `notify.language` | `auto` | `auto` follows the session language |
@@ -92,7 +93,7 @@ closes with `查看完整改动：/skillkeeper diff <sha>` so the list is never 
 | No commit at all | is the plugin enabled? `hermes plugins list`; gateway logs for `skillkeeper:` |
 | Commit but no message | `notify.review`, and whether the session is a Feishu chat (CLI sessions have no chat; set `notify.force_chat`) |
 | `git status` shows `MM` | the index re-sync failed; the worker retries, or run `git reset -q HEAD -- <path>` |
-| Message says `llm unavailable → …` | provider timeout or auxiliary slots busy; lower `llm_timeout_seconds`, or set `summary.enabled = false` |
+| Message says `llm unavailable → …` | provider timeout or auxiliary slots busy; raise `llm_timeout_seconds` (35 fits a cold queue), or set `summary.enabled = false` |
 
 ## Known limits
 

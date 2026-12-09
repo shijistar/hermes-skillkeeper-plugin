@@ -41,7 +41,8 @@ def test_invalid_values_fall_back(tmp_path: Path) -> None:
     cfg = config.load(path)
     assert config.get(cfg, "content.mode") == "diff"
     assert config.get(cfg, "summary.enabled") is True
-    assert config.get(cfg, "summary.llm_timeout_seconds") == 8.0
+    assert config.get(cfg, "summary.llm_timeout_seconds") == 35.0
+    assert config.get(cfg, "summary.reasoning") == "off"
     assert config.get(cfg, "notify.language") == "auto"
 
 
@@ -66,7 +67,7 @@ def test_example_config_matches_the_current_schema() -> None:
     """It drifted once: config.example.toml still documented the pre-0.5.0 shape."""
     path = Path(__file__).resolve().parents[1] / "config.example.toml"
     parsed = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert set(parsed["summary"]) == {"enabled", "llm_timeout_seconds"}
+    assert set(parsed["summary"]) == {"enabled", "reasoning", "llm_timeout_seconds"}
     assert parsed["content"]["mode"] in {"diff", "digest"}
     assert parsed["content"]["diff"]["style"] == "unified"
 

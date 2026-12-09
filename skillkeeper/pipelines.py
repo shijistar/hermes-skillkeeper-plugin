@@ -38,6 +38,9 @@ _LANG_NAMES = {
 _LLM_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="skillkeeper-llm")
 _LLM_LOCK = threading.Lock()
 _LLM_INFLIGHT = 0
+# Extra wall clock the caller waits past the per-attempt timeout: the host may be on its
+# second or third fallback candidate and the note is still worth having.
+_LLM_DEADLINE_MARGIN = 10.0
 
 
 # --------------------------------------------------------------------------- #
@@ -166,13 +169,16 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
     if runtime._llm is None:
         return None, "llm disabled"
     prompt = llm_prompt(analysis, run, lang)
-    timeout = float(config_mod.get(runtime.cfg, "summary.llm_timeout_seconds", 8.0))
+    timeout = float(config_mod.get(runtime.cfg, "summary.llm_timeout_seconds", 35.0))
     with _LLM_LOCK:
         _LLM_INFLIGHT += 1
     future = _LLM_POOL.submit(runtime._llm, prompt, timeout)
     future.add_done_callback(_llm_done)
     try:
-        text = future.result(timeout=timeout)
+        # The inner timeout is per attempt; the host may still be walking its fallback
+        # ladder when it expires. Give that ladder room, or the note is dropped exactly
+        # when a slower provider was about to answer.
+        text = future.result(timeout=timeout + _LLM_DEADLINE_MARGIN)
     except concurrent.futures.TimeoutError:
         LOGGER.info("skillkeeper: llm summary timed out; %d call(s) still running", _LLM_INFLIGHT)
         return None, "timeout"

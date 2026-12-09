@@ -98,6 +98,7 @@ def render_config(runtime: Any) -> str:
         f"content.diff.max_lines_per_file = {config_mod.get(cfg, 'content.diff.max_lines_per_file')}",
         f"content.diff.max_lines_total = {config_mod.get(cfg, 'content.diff.max_lines_total')}",
         f"summary.enabled = {config_mod.get(cfg, 'summary.enabled')}",
+        f"summary.reasoning = {config_mod.get(cfg, 'summary.reasoning')}",
         f"summary.llm_timeout_seconds = {config_mod.get(cfg, 'summary.llm_timeout_seconds')}",
         f"notify.review = {config_mod.get(cfg, 'notify.review')}",
         f"notify.curator = {config_mod.get(cfg, 'notify.curator')}",

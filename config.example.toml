@@ -20,8 +20,15 @@ max_lines_total = 120
 # Let the model reorganise the body above into prose, in the session's language.
 # The body is still shown underneath, so a failed call only costs the note.
 enabled = true
+# How much the model may think before writing the note.
+# off     : no thinking — fastest, and the only setting that stayed stable in testing
+# default : leave it to the provider (30-90s for a large diff on opencode-go)
+# minimal | low | medium | high : ask for that effort (gateway-dependent; "medium"
+#           measured slower than "default" here)
+reasoning = "off"
 # Wall-clock cap, including time spent waiting for an auxiliary concurrency slot.
-llm_timeout_seconds = 8.0
+# Below ~25 a cold provider queue reports "timeout" and the note is dropped.
+llm_timeout_seconds = 35.0
 
 [notify]
 review = true

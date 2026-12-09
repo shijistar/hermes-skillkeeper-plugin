@@ -23,7 +23,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # One switch for "let the model reorganise the body into prose"; the body itself is
     # still shown underneath, so a failed call costs nothing but the note.
-    "summary": {"enabled": True, "llm_timeout_seconds": 8.0},
+    "summary": {"enabled": True, "reasoning": "off", "llm_timeout_seconds": 35.0},
     "notify": {
         "review": True,
         "curator": True,
@@ -53,6 +53,10 @@ _CONTENT_MODES = {"diff", "digest"}
 _DIFF_STYLES = {"unified", "word"}
 _LANGUAGES = {"auto", "en", "zh-CN", "zh-TW", "zh-HK"}
 _COMPLETION_MODES = {"auto", "thread", "idle"}
+# off     : no thinking at all — the fastest and the only stable setting on a busy gateway
+# default : whatever the provider does when asked nothing (varies per model, can be slow)
+# minimal..high : ask for that effort; on some gateways "medium" thinks longer than "default"
+_REASONING_LEVELS = {"off", "default", "minimal", "low", "medium", "high"}
 
 
 def _merge(base: dict[str, Any], override: Any) -> dict[str, Any]:
@@ -96,7 +100,8 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
 
     summary = cfg.setdefault("summary", {})
     summary["enabled"] = _flag(summary.get("enabled"), True)
-    summary["llm_timeout_seconds"] = _number(summary.get("llm_timeout_seconds"), 8.0, minimum=0.01)
+    summary["reasoning"] = _one_of(summary.get("reasoning"), _REASONING_LEVELS, "off")
+    summary["llm_timeout_seconds"] = _number(summary.get("llm_timeout_seconds"), 35.0, minimum=0.01)
 
     notify = cfg.setdefault("notify", {})
     notify["review"] = _flag(notify.get("review"), True)
@@ -169,8 +174,16 @@ max_lines_total = 120
 # Let the model reorganise the body above into prose, in the session's language.
 # The body is still shown underneath, so a failed call only costs the note.
 enabled = true
+# How much the model is allowed to think before writing the note.
+# off     : no thinking — fastest, and the only setting that stayed stable in testing
+# default : leave it to the provider (some models then think for 30-90s here)
+# minimal | low | medium | high : ask for that effort explicitly (gateway-dependent;
+#           "medium" measured slower than "default" on opencode-go)
+# Needs the host's auxiliary-task slot; on a host without it this key is ignored.
+reasoning = "off"
 # Wall-clock cap, including time spent waiting for an auxiliary concurrency slot.
-llm_timeout_seconds = 8.0
+# Below ~25 a cold provider queue reports "timeout" and the note is dropped.
+llm_timeout_seconds = 35.0
 
 [notify]
 review = true

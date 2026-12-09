@@ -2,6 +2,20 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-09 — 0.6.2
+
+**New:** `summary.reasoning = "off" | "default" | "minimal" | "low" | "medium" | "high"`
+(default `off`). The summary is a note, not an analysis; on opencode-go the default thinking
+budget measured 28–97s for a 7KB diff, against 12–18s with thinking off, and `medium` was
+*slower* than leaving it alone. The value reaches the request through a registered auxiliary
+slot (`skillkeeper_report`), because `ctx.llm.complete()` has no reasoning parameter; the slot
+is also where `summary.llm_timeout_seconds` lands, and a config edit re-registers it without a
+restart.
+
+**Fixed:** `summary.llm_timeout_seconds` default is now 35 (was 8), and the caller waits
+`timeout + 10` so the host's fallback ladder can finish instead of being cut off mid-flight —
+which is what produced most `llm unavailable → timeout` notes.
+
 ## 2026-12-09 — 0.6.1
 
 **New:** a digest report ends with the command that shows the change itself —
