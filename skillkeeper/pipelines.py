@@ -169,6 +169,8 @@ def _summarize(runtime: Any, analysis: report.Analysis, run: Any, lang: str) -> 
     if runtime._llm is None:
         return None, "llm disabled"
     prompt = llm_prompt(analysis, run, lang)
+    # The explicit timeout below wins over the one baked into the registered slot; the slot
+    # copy still lets `auxiliary.skillkeeper_report.timeout` move the default for other callers.
     timeout = float(config_mod.get(runtime.cfg, "summary.llm_timeout_seconds", 35.0))
     with _LLM_LOCK:
         _LLM_INFLIGHT += 1
