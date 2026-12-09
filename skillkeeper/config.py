@@ -17,7 +17,9 @@ DEFAULTS: dict[str, Any] = {
     # digest : file list + headings — readable, incomplete
     "content": {
         "mode": "diff",
-        "diff": {"max_lines_per_file": 40, "max_lines_total": 120},
+        # unified : a changed line appears twice, once with - and once with +
+        # word    : a replaced pair is one line with [-old-]{+new+}; long rewrites fall back
+        "diff": {"style": "unified", "max_lines_per_file": 40, "max_lines_total": 120},
     },
     # One switch for "let the model reorganise the body into prose"; the body itself is
     # still shown underneath, so a failed call costs nothing but the note.
@@ -48,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 _CONTENT_MODES = {"diff", "digest"}
+_DIFF_STYLES = {"unified", "word"}
 _LANGUAGES = {"auto", "en", "zh-CN", "zh-TW", "zh-HK"}
 _COMPLETION_MODES = {"auto", "thread", "idle"}
 
@@ -87,8 +90,9 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     content = cfg.setdefault("content", {})
     content["mode"] = _one_of(content.get("mode"), _CONTENT_MODES, defaults["content"]["mode"])
     diff = content.setdefault("diff", {})
-    diff["max_lines_per_file"] = int(_number(diff.get("max_lines_per_file"), 40, minimum=1))
-    diff["max_lines_total"] = int(_number(diff.get("max_lines_total"), 120, minimum=1))
+    diff["style"] = _one_of(diff.get("style"), _DIFF_STYLES, "unified")
+    diff["max_lines_per_file"] = int(_number(diff.get("max_lines_per_file"), 40, minimum=0))
+    diff["max_lines_total"] = int(_number(diff.get("max_lines_total"), 120, minimum=0))
 
     summary = cfg.setdefault("summary", {})
     summary["enabled"] = _flag(summary.get("enabled"), True)
@@ -153,6 +157,10 @@ def render_default_config() -> str:
 mode = "diff"
 
 [content.diff]
+# unified : a changed line appears twice, once with "-" and once with "+"
+# word    : a replaced pair is shown as one line with [-old-]{+new+}; a full rewrite
+#           falls back to the two-line form because the marks stop helping
+style = "unified"
 # 0 = no limit (both the per-file and the total cap)
 max_lines_per_file = 40
 max_lines_total = 120

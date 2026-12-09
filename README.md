@@ -41,6 +41,7 @@ The keys that matter:
 | Key | Default | Meaning |
 |---|---|---|
 | `content.mode` | `diff` | `diff` pastes the raw diff; `digest` renders file list + headings |
+| `content.diff.style` | `unified` | `word` marks only the words that changed (`[-old-]{+new+}`); a full rewrite falls back to two lines |
 | `summary.enabled` | `true` | let the model reorganise the body into prose, in the session language |
 | `summary.llm_timeout_seconds` | `8` | wall-clock cap, including the wait for an auxiliary slot |
 | `notify.review` / `notify.curator` | `true` / `true` | send the respective report |
@@ -80,7 +81,8 @@ commit: 486297f
 ```
 
 The prose comes from the model (`summary.enabled`); the body under it is the diff
-(`content.mode = "diff"`) or the file list (`"digest"`).
+(`content.mode = "diff"`) or the file list (`"digest"`). With `content.diff.style = "word"`
+a replaced line pair is collapsed into one line with `[-old-]{+new+}` marks.
 
 ## Troubleshooting
 

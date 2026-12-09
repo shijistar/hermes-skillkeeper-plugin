@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -33,6 +34,10 @@ class FileDiff:
     headings: list[str] = field(default_factory=list)
     max_block_chars: int = 0
     diff_lines: list[str] = field(default_factory=list)
+    # Kept so ``content.diff.style = "word"`` can recompute the hunks inline; the unified
+    # lines above stay the source for the model prompt and the fallback rendering.
+    before_text: str = ""
+    after_text: str = ""
     unreadable: bool = False
 
 
@@ -139,6 +144,7 @@ def analyse(
         item.headings = headings
         item.max_block_chars = block
         item.diff_lines = diff
+        item.before_text, item.after_text = before or "", after or ""
         analysis.files.append(item)
     return analysis
 
@@ -267,8 +273,102 @@ def render_review(
     return "\n".join(lines)
 
 
+# --------------------------------------------------------------------------- #
+# word style: mark the words that changed, not the whole line
+# --------------------------------------------------------------------------- #
+# A unified diff copies a changed line twice. Most curator edits replace a few words inside
+# one line, where an inline mark reads faster and halves the message.
+_MERGE_CHARS = 3  # an equal island shorter than this is folded into the change it splits
+
+
+def _inline(old: str, new: str) -> str | None:
+    """``old`` rewritten in place with ``[-…-]``/``{+…+}``; ``None`` for anything else.
+
+    Only a single contiguous replacement is shown inline: that is the shape of a phrase
+    being rewritten, and it stays readable. Scattered edits (a paragraph rewritten around
+    a few shared words) keep the two-line form, where nothing has to be aligned by eye.
+    Equal islands shorter than ``_MERGE_CHARS`` are folded into the change they split.
+    """
+    ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    if all(op[0] == "equal" for op in ops):
+        return None
+    regions: list[tuple[int, int, int, int]] = []
+    index = 0
+    while index < len(ops):
+        tag, i1, i2, j1, j2 = ops[index]
+        if tag == "equal":
+            index += 1
+            continue
+        old_end, new_end = i2, j2
+        index += 1
+        while index < len(ops):
+            follows = ops[index]
+            if follows[0] == "equal":
+                # Trailing punctuation belongs outside the marks; a long kept run ends it.
+                if index == len(ops) - 1 or len(old[follows[1]:follows[2]]) >= _MERGE_CHARS:
+                    break
+            old_end, new_end = follows[2], follows[4]
+            index += 1
+        regions.append((i1, old_end, j1, new_end))
+    if len(regions) != 1:
+        return None
+    i1, old_end, j1, new_end = regions[0]
+    left, right = old[i1:old_end], new[j1:new_end]
+    kept = (old[:i1] + old[old_end:]).strip()
+    if not kept or len(kept) < 0.10 * max(len(old), len(new)) or not (left or right):
+        return None
+    if not any(char.isalpha() for char in left + right):
+        # ``1.38.10`` → ``1.39.0`` has nothing word-like to mark; two lines read better.
+        return None
+    marked = f"[-{left}-]" if left else ""
+    marked += f"{{+{right}+}}" if right else ""
+    return f"{old[:i1]}{marked}{old[old_end:]}"
+
+
+def _word_hunks(before: str, after: str, rel: str, context: int = 1) -> list[str]:
+    """A unified diff whose one-line replacements are collapsed into inline marks.
+
+    Line counts in ``@@`` stay the source/target counts of the whole hunk; the body may
+    have fewer lines because a replaced pair is one line, which is the point. A block with
+    several lines on either side is positional guesswork, so it keeps the two-line form.
+    """
+    old_lines, new_lines = before.splitlines(), after.splitlines()
+    out = [f"--- a/{rel}", f"+++ b/{rel}"]
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+    for group in matcher.get_grouped_opcodes(context):
+        old_start, new_start = group[0][1], group[0][3]
+        old_count, new_count = group[-1][2] - old_start, group[-1][4] - new_start
+        out.append(
+            f"@@ -{old_start + 1 if old_count else old_start},{old_count} "
+            f"+{new_start + 1 if new_count else new_start},{new_count} @@"
+        )
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                out.extend(f" {line}" for line in old_lines[i1:i2])
+            elif tag == "delete":
+                out.extend(f"-{line}" for line in old_lines[i1:i2])
+            elif tag == "insert":
+                out.extend(f"+{line}" for line in new_lines[j1:j2])
+            else:
+                olds, news = old_lines[i1:i2], new_lines[j1:j2]
+                if len(olds) != len(news):
+                    # Unequal blocks: positional pairing would be a guess.
+                    out.extend(f"-{line}" for line in olds)
+                    out.extend(f"+{line}" for line in news)
+                    continue
+                for old, new in zip(olds, news):
+                    inline = _inline(old, new)
+                    if inline is None:
+                        out.append(f"-{old}")
+                        out.append(f"+{new}")
+                    else:
+                        out.append(f" {inline}")
+    return out
+
+
 def _render_diff(cfg: Mapping[str, Any], analysis: Analysis, lang: str) -> list[str]:
     limits = cfg.get("content", {}).get("diff", {}) or {}
+    style = str(limits.get("style") or "unified")
     per_file = int(limits.get("max_lines_per_file", 40))
     total = int(limits.get("max_lines_total", 120))
     out: list[str] = []
@@ -277,7 +377,10 @@ def _render_diff(cfg: Mapping[str, Any], analysis: Analysis, lang: str) -> list[
         if 0 < total <= used:
             out.append(i18n.t("truncated", lang, n=1))
             break
-        lines = item.diff_lines if per_file <= 0 else item.diff_lines[:per_file]
+        body = item.diff_lines
+        if style == "word" and not item.unreadable:
+            body = _word_hunks(item.before_text, item.after_text, item.rel)
+        lines = body if per_file <= 0 else body[:per_file]
         for line in lines:
             if 0 < total <= used:
                 break

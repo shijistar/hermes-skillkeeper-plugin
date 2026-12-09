@@ -2,6 +2,27 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-09 — 0.6.0
+
+**New:** `content.diff.style = "unified" | "word"` (default `unified`). A replaced line pair
+is rendered as one line with `[-old-]{+new+}`, so a one-word edit no longer copies the whole
+line twice. Tokens are split per word in Latin text and per character in CJK; when the inline
+form would be longer than the two lines it replaces (a rewritten paragraph), it falls back to
+the normal `-`/`+` pair.
+
+**Fixed:** the notification redactor masked every 32+ character token, which is exactly the
+length of a skill directory name — `software-development/hermes-plugin-feature-development/SKILL.md`
+arrived as `software-development/***/SKILL.md`, so the report no longer said which skill changed.
+The blanket rule now exempts lowercase hyphenated slugs and keeps matching credential shapes
+(`sk-`, `Bearer`, `ghp_`/`github_pat_`, `xox?-`, `AKIA…`, JWT).
+
+**Fixed:** `content.diff.max_lines_per_file` / `max_lines_total = 0` now really means "no limit".
+Validation used to reject 0 and fall back to 40/120, so the documented way to show the whole
+diff silently truncated it.
+
+**Fixed:** `config.example.toml` still documented the pre-0.5.0 schema (`content.mode = "summary"`,
+`summary.mode`, `summary.llm_failure`, `[summary.auto]`) that the code no longer reads.
+
 ## 2026-12-09 — 0.5.0
 
 **Breaking config change** (no released users): `content.mode` is now `diff | digest` and the

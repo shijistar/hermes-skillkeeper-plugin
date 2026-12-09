@@ -103,6 +103,22 @@ def test_redact_masks_long_tokens() -> None:
     assert "abcdefghijklmnopqrstuvwxyz0123456789" not in notify.redact(raw)
 
 
+def test_redact_keeps_a_long_skill_path() -> None:
+    """The path is the payload: masking it made the report useless."""
+    raw = "--- a/software-development/hermes-plugin-feature-development/SKILL.md"
+    assert raw == notify.redact(raw)
+
+
+def test_redact_still_masks_credential_shapes() -> None:
+    for raw in (
+        "sk-" + "a" * 24,
+        "Bearer " + "a" * 24,
+        "ghp_" + "a" * 24,
+        "AKIAIOSFODNN7EXAMPLE",
+    ):
+        assert raw not in notify.redact(f"value {raw} end")
+
+
 def _http_error(code: int, msg: str) -> urllib.error.HTTPError:
     import io
     import json as _json

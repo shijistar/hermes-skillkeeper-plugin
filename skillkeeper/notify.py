@@ -20,8 +20,17 @@ _TIMEOUT = 10.0
 _REDACTIONS = (
     re.compile(r"\bsk-[A-Za-z0-9_\-]{10,}"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{10,}"),
-    re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"),
+    re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}"),
+    re.compile(r"\bxox[abpro]-[A-Za-z0-9\-]{10,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
 )
+# A skills diff is mostly long kebab-case paths. A blanket "32+ word chars" rule masked
+# ``hermes-plugin-feature-development`` (33 chars) as ``***`` and the reader could no longer
+# tell which skill changed — the path *is* the payload. Keep the guard for bare tokens but
+# let a lowercase hyphenated slug through: credentials are mixed-case and digit-heavy.
+_LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_\-]{32,}\b")
+_KEBAB_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+")
 
 _chat_lock = threading.Lock()
 _chat_cache: dict[str, str | None] = {}
@@ -157,11 +166,17 @@ def tenant_token(home: Path | str, *, post: Callable[..., dict[str, Any]] = _pos
     return str(token)
 
 
+def _mask_long_token(match: re.Match[str]) -> str:
+    """``***`` for a bare 32+ char token, unless it is a hyphenated lowercase slug."""
+    token = match.group(0)
+    return token if _KEBAB_SLUG.fullmatch(token) else "***"
+
+
 def redact(text: str) -> str:
     out = text
     for pattern in _REDACTIONS:
         out = pattern.sub("***", out)
-    return out
+    return _LONG_TOKEN.sub(_mask_long_token, out)
 
 
 # Feishu answers 400 with these codes when it is throttling, not when the payload is bad.

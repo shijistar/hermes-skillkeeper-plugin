@@ -94,6 +94,7 @@ def render_config(runtime: Any) -> str:
     data = runtime.state.load()
     lines = [
         f"content.mode = {config_mod.get(cfg, 'content.mode')}",
+        f"content.diff.style = {config_mod.get(cfg, 'content.diff.style')}",
         f"content.diff.max_lines_per_file = {config_mod.get(cfg, 'content.diff.max_lines_per_file')}",
         f"content.diff.max_lines_total = {config_mod.get(cfg, 'content.diff.max_lines_total')}",
         f"summary.enabled = {config_mod.get(cfg, 'summary.enabled')}",
