@@ -10,6 +10,7 @@
   "user.line": "• 使用者畫像  {text}",
   "staged.line": "• 待批准  {n} 項",
   "commit.line": "提交：{sha}",
+  "digest.hint": "查看完整變更：/skillkeeper diff {sha}",
   "truncated": "…（另有 {n} 項）",
   "pending.note": "另有 {n} 條來自先前逾時未提交的執行",
   "git.no_repo": "技能目錄不是 Git 倉庫——已送出報告，未提交",

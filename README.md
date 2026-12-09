@@ -82,7 +82,8 @@ commit: 486297f
 
 The prose comes from the model (`summary.enabled`); the body under it is the diff
 (`content.mode = "diff"`) or the file list (`"digest"`). With `content.diff.style = "word"`
-a replaced line pair is collapsed into one line with `[-old-]{+new+}` marks.
+a replaced line pair is collapsed into one line with `[-old-]{+new+}` marks. A digest report
+closes with `查看完整改动：/skillkeeper diff <sha>` so the list is never a dead end.
 
 ## Troubleshooting
 

@@ -2,6 +2,13 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-09 — 0.6.1
+
+**New:** a digest report ends with the command that shows the change itself —
+`查看完整改动：/skillkeeper diff <sha>`. Diff mode does not print it (the diff is already in the
+message), and it is suppressed with `notify.include_content = false` so a shared group does not
+advertise the reader's local command.
+
 ## 2026-12-09 — 0.6.0
 
 **New:** `content.diff.style = "unified" | "word"` (default `unified`). A replaced line pair

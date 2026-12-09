@@ -82,6 +82,31 @@ def test_render_review_digest(tmp_path: Path, home: Path) -> None:
     assert "Added" in text
     assert "用户画像" in text
     assert "abcdef123456" in text
+    assert "查看完整改动：/skillkeeper diff abcdef123456" in text
+
+
+def test_diff_mode_does_not_print_the_digest_hint(tmp_path: Path, home: Path) -> None:
+    repo = tmp_path / "skills"
+    repo.mkdir()
+    path = repo / "demo.md"
+    sha = store_blob(home, b"x\n")
+    analysis = report.analyse([entry([], [(str(path), sha)], action="create")], repo, home)
+    cfg = {"content": {"mode": "diff", "diff": {"max_lines_per_file": 0, "max_lines_total": 0}},
+           "notify": {"include_content": True}}
+    text = report.render_review(cfg, "en", analysis, commit_sha="deadbeefcafe")
+    assert "deadbeefcafe" in text
+    assert "/skillkeeper diff" not in text
+
+
+def test_digest_hint_is_hidden_with_the_content(tmp_path: Path, home: Path) -> None:
+    repo = tmp_path / "skills"
+    repo.mkdir()
+    path = repo / "demo.md"
+    sha = store_blob(home, b"x\n")
+    analysis = report.analyse([entry([], [(str(path), sha)], action="create")], repo, home)
+    cfg = {"content": {"mode": "digest"}, "notify": {"include_content": False}}
+    text = report.render_review(cfg, "en", analysis, commit_sha="deadbeefcafe")
+    assert "/skillkeeper diff" not in text
 
 
 def test_render_review_hides_content_when_disabled(tmp_path: Path, home: Path) -> None:

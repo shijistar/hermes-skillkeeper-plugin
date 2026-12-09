@@ -1,5 +1,5 @@
 name: skillkeeper
-version: 0.6.0
+version: 0.6.1
 description: 'Precise ledger-driven auto-commit for the skills library, plus change reports after background reviews and curator runs.'
 provides_hooks:
   - on_skill_lifecycle

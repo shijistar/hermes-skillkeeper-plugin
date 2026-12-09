@@ -266,6 +266,10 @@ def render_review(
         lines.append(i18n.t("pending.dropped", lang, n=pending_dropped))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
+        # Digest lists files only; name the command that shows the change itself. Skipped
+        # for diff mode (the change is already there) and when content is hidden.
+        if content_mode != "diff" and show_content:
+            lines.append(i18n.t("digest.hint", lang, sha=commit_sha[:12]))
     elif no_repo:
         lines.append(i18n.t("git.no_repo", lang))
     if commit_error:

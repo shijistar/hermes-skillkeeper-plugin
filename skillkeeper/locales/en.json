@@ -10,6 +10,7 @@
   "user.line": "• user profile  {text}",
   "staged.line": "• pending approval  {n} item(s)",
   "commit.line": "commit: {sha}",
+  "digest.hint": "full diff: /skillkeeper diff {sha}",
   "truncated": "… (+{n} more)",
   "pending.note": "{n} entr(ies) from an earlier timed-out run",
   "git.no_repo": "not a git repository — change reported, not committed",
