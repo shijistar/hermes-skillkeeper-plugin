@@ -58,3 +58,21 @@ def test_hooks_are_noops_outside_a_background_review(tmp_path: Path, monkeypatch
     ctx.hooks["post_curator_run"](run_dir=str(tmp_path), run_json_path="", dry_run=True)
 
     assert not (home / "plugin-data" / "skillkeeper" / "state.json").exists()
+
+
+def test_register_claims_the_summary_slot(tmp_path: Path, monkeypatch) -> None:
+    """The reasoning/timeout carrier is registered at load, not on the first report."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    module = load_plugin()
+    calls: list[tuple[str, dict]] = []
+
+    class Ctx(FakeContext):
+        def register_auxiliary_task(self, key: str, **kwargs) -> None:  # noqa: ANN003
+            calls.append((key, kwargs))
+
+    module.register(Ctx())
+    assert [key for key, _ in calls] == ["skillkeeper_report"]
+    defaults = calls[0][1]["defaults"]
+    assert defaults["provider"] == "auto"
+    assert defaults["timeout"] > 1
