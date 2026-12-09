@@ -117,15 +117,17 @@ call has a 30 s timeout; `try_commit()` returns `CommitResult(error=…)` on any
 
 ## Reports
 
-- `content.mode = diff` pastes the raw diff, bounded by `[content.diff]`.
-- `content.mode = summary` (default) renders one line per file (`+N/−M`), up to five added
-  headings, and the memory / user-profile lines.
-- `summary.mode = auto` picks `digest` only when **all three** thresholds hold (`max_files`,
-  `max_added_lines`, `max_block_chars`); otherwise it asks the active model.
-- `llm` uses `ctx.llm.complete` with the user's active model — no provider/model config — and a
-  wall-clock cap (`summary.llm_timeout_seconds`, including the wait for an auxiliary slot). On
-  timeout/error it falls back to digest (`llm_failure = "digest"`) or to the skeleton without
-  content (`"skip"`), and the message states why.
+- `content.mode` picks the body and nothing else: `diff` pastes the raw diff (bounded by
+  `[content.diff]`), `digest` renders one line per file (`+N/−M`) plus its headings.
+- `summary.enabled` (default on) asks the model to reorganise that body into prose. It is one
+  switch, not a mode: the body is still shown underneath, so the two settings cannot contradict
+  each other and a failed call costs only the note.
+- The model sees the actual hunks (bounded to 6000 characters), not just file names, so it can
+  reorganise without inventing content; it answers in the session's language, which is how an
+  English `SKILL.md` still gets a Chinese summary.
+- The call goes through `ctx.llm.complete` with the user's active model — no provider/model
+  config — capped by `summary.llm_timeout_seconds` (including the wait for an auxiliary slot).
+  On timeout/error the body is shown as-is with a line saying why.
 - Staged memory proposals are counted as「pending approval」, never as written.
 - The auto decision is always printed, e.g. `auto→digest (2 files, +24/-2)`, so the choice is
   reproducible from the message alone.
@@ -134,12 +136,10 @@ call has a 30 s timeout; `try_commit()` returns `CommitResult(error=…)` on any
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `content.mode` | `summary` | `diff` or `summary` |
+| `content.mode` | `diff` | `diff` or `digest` |
 | `content.diff.max_lines_per_file` / `max_lines_total` | `40` / `120` | diff bounds |
-| `summary.mode` | `auto` | `auto`, `digest`, `llm` |
+| `summary.enabled` | `true` | reorganise the body into prose with the model |
 | `summary.llm_timeout_seconds` | `8` | wall clock, including the aux-slot wait |
-| `summary.llm_failure` | `digest` | `digest` falls back to the digest body; `skip` keeps only the skeleton |
-| `summary.auto.max_files` / `max_added_lines` / `max_block_chars` | `2` / `40` / `1000` | **all three** must hold for digest |
 | `notify.review` | `true` | send the review report |
 | `notify.curator` | `true` | send the curator report |
 | `notify.force_chat` | empty | curator target; empty = most recent known Feishu session |

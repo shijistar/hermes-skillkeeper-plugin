@@ -97,13 +97,13 @@ def test_curator_retries_a_failed_commit_after_the_window_moves(tmp_path: Path) 
     assert state["last_entry_id"] == "e1"
 
 
-def test_llm_timeout_degrades_to_digest(tmp_path: Path) -> None:
+def test_a_slow_model_never_delays_or_breaks_the_report(tmp_path: Path) -> None:
     def slow_llm(prompt: str, timeout: float) -> str:
         time.sleep(0.2)
         return "too late"
 
     cfg = {
-        "summary": {"mode": "llm", "llm_timeout_seconds": 0.01, "llm_failure": "digest"},
+        "summary": {"enabled": True, "llm_timeout_seconds": 0.01},
         "notify": {"include_content": True, "language": "en", "review": True},
     }
     runtime, sent, _ = make_pending_runtime(tmp_path, cfg=cfg, llm=slow_llm)
@@ -111,7 +111,7 @@ def test_llm_timeout_degrades_to_digest(tmp_path: Path) -> None:
 
     text = runtime.finish_review("chat-1")
 
-    assert text and "llm unavailable" in text
+    assert text and "memory  note" in text
     assert "too late" not in text
 
 

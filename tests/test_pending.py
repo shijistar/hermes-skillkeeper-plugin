@@ -150,44 +150,6 @@ def test_git_disabled_reports_without_committing(tmp_path: Path) -> None:
     assert sent and not commits
 
 
-def test_auto_decision_is_printed(tmp_path: Path) -> None:
-    skills = tmp_path / "skills"
-    skills.mkdir()
-    target = skills / "a.md"
-    target.write_text("x\n", encoding="utf-8")
-    sha = store_blob(tmp_path, b"x\n")
-    write_ledger(skills, [entry(target, sha, session="chat-1", eid="e1")])
-
-    runtime, _, _ = make_runtime(tmp_path, cfg={"summary": {"mode": "auto"}})
-    runtime.on_skill_event(session_id="chat-1", thread=None)
-
-    text = runtime.finish_review("chat-1")
-
-    assert text and "auto→digest (1 files, +1/-0)" in text
-
-
-def test_llm_failure_skip_hides_content_but_keeps_the_skeleton(tmp_path: Path) -> None:
-    skills = tmp_path / "skills"
-    skills.mkdir()
-    target = skills / "a.md"
-    target.write_text("x\n", encoding="utf-8")
-    sha = store_blob(tmp_path, b"x\n")
-    write_ledger(skills, [entry(target, sha, session="chat-1", eid="e1")])
-
-    def boom(prompt: str, timeout: float):
-        raise RuntimeError("provider down")
-
-    cfg = {"summary": {"mode": "llm", "llm_failure": "skip"}}
-    runtime, _, _ = make_runtime(tmp_path, cfg=cfg, llm=boom)
-    runtime.on_skill_event(session_id="chat-1", thread=None)
-
-    text = runtime.finish_review("chat-1")
-
-    assert text and "Background review finished" in text
-    assert "a.md" not in text
-    assert "llm unavailable" in text
-
-
 def test_auto_mode_reports_without_committing_outside_a_repo(tmp_path: Path) -> None:
     skills = tmp_path / "skills"  # plain directory: not a git repository
     skills.mkdir()

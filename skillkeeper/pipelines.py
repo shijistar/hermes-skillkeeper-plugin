@@ -187,13 +187,35 @@ def _llm_done(_future: Any) -> None:
         _LLM_INFLIGHT -= 1
 
 
+# The model has to see the hunks to reorganise them: file names and headings alone leave it
+# inventing the content. Bounded so one large rewrite cannot blow the call up.
+_PROMPT_DIFF_CHARS = 6000
+
+
 def llm_prompt(analysis: report.Analysis, run: Any, lang: str) -> str:
     language = _LANG_NAMES.get(lang, "English")
-    lines = [f"Summarize this background review for the user in 2-3 short sentences, in {language}."]
+    lines = [
+        f"Write the note a developer reads before the diff, in {language}.",
+        "Reorganise the change for a human reader: keep every file path and every distinct edit,",
+        "put related edits together, and do not invent a motive the diff does not show.",
+        "Length is yours to judge - no fixed sentence count, no fixed number of points.",
+        "",
+    ]
+    used = 0
     for item in analysis.files:
-        lines.append(f"- {item.rel}: +{item.added}/-{item.removed}")
-        for heading in item.headings[:3]:
-            lines.append(f"  · {heading}")
+        lines.append(f"## {item.rel} (+{item.added}/-{item.removed})")
+        for heading in item.headings[:6]:
+            lines.append(f"- {heading}")
+        if used >= _PROMPT_DIFF_CHARS:
+            continue
+        lines.append("```diff")
+        for line in item.diff_lines:
+            if used >= _PROMPT_DIFF_CHARS:
+                lines.append("(truncated)")
+                break
+            lines.append(line)
+            used += len(line)
+        lines.append("```")
     for event in run.memory:
         if not event.staged:
             lines.append(f"- {event.target} memory: {event.text[:200]}")
@@ -241,24 +263,10 @@ def run_review(runtime: Any, session_id: str) -> str | None:
         result = runtime.commit_now(changes, message)
 
     analysis = report.analyse(scoped, runtime.skills, runtime.home)
-    mode, reason = report.choose_mode(runtime.cfg, analysis)
     lang = runtime.language(session_id)
-    auto_note = None
-    if reason != "config":
-        auto_note = i18n.t(
-            "auto.note",
-            lang,
-            mode=mode,
-            files=len(analysis.files),
-            added=analysis.added,
-            removed=analysis.removed,
-        )
     llm_summary, fallback = (None, "")
-    skeleton = False
-    if report.wants_summary(runtime.cfg, mode):
+    if analysis.files and report.summary_enabled(runtime.cfg):
         llm_summary, fallback = _summarize(runtime, analysis, run, lang)
-        if not llm_summary:
-            skeleton = str(config_mod.get(runtime.cfg, "summary.llm_failure", "digest")) == "skip"
     carried = sum(
         1
         for item in scoped
@@ -271,12 +279,8 @@ def run_review(runtime: Any, session_id: str) -> str | None:
         memory_items=[{"target": e.target, "text": e.text, "staged": e.staged} for e in run.memory],
         commit_sha=result.sha,
         pending=carried,
-        mode=mode,
-        reason=reason,
         llm_summary=llm_summary,
         fallback=fallback,
-        auto_note=auto_note,
-        skeleton=skeleton,
         no_repo=no_repo and bool(changes),
         commit_error=result.error,
         pending_dropped=pending_dropped,

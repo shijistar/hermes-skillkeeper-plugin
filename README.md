@@ -40,11 +40,9 @@ The keys that matter:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `content.mode` | `summary` | `diff` pastes the raw diff; `summary` renders a digest |
-| `summary.mode` | `auto` | `auto` picks `digest` or `llm` per change |
-| `summary.auto.max_files` / `max_added_lines` / `max_block_chars` | `2` / `40` / `1000` | all three must hold to use `digest` |
+| `content.mode` | `diff` | `diff` pastes the raw diff; `digest` renders file list + headings |
+| `summary.enabled` | `true` | let the model reorganise the body into prose, in the session language |
 | `summary.llm_timeout_seconds` | `8` | wall-clock cap, including the wait for an auxiliary slot |
-| `summary.llm_failure` | `digest` | `digest` falls back to the digest body; `skip` keeps only title + counts + sha |
 | `notify.review` / `notify.curator` | `true` / `true` | send the respective report |
 | `notify.include_content` | `true` | show skill/memory text in the message (turn off for group chats) |
 | `notify.language` | `auto` | `auto` follows the session language |
@@ -71,13 +69,18 @@ look when you ask what the last background review changed.
 
 ```
 🧠 Background review finished · 2 skill(s)
-• hermes-agent  patch +18/-2
-    + Feishu group @ mention diagnosis
-• skill-library-maintenance  patch +6/-0
-• user profile  prefers previews before edits
+The review tightened the Feishu mention rules in `hermes-agent` and dropped a stale
+line from `skill-library-maintenance`; your profile now says previews come before edits.
+
+--- a/autonomous-ai-agents/hermes-agent/SKILL.md
++++ b/autonomous-ai-agents/hermes-agent/SKILL.md
+@@ -12,7 +12,7 @@
+ ...
 commit: 486297f
-auto→digest (2 files, +24/-2)
 ```
+
+The prose comes from the model (`summary.enabled`); the body under it is the diff
+(`content.mode = "diff"`) or the file list (`"digest"`).
 
 ## Troubleshooting
 
@@ -86,7 +89,7 @@ auto→digest (2 files, +24/-2)
 | No commit at all | is the plugin enabled? `hermes plugins list`; gateway logs for `skillkeeper:` |
 | Commit but no message | `notify.review`, and whether the session is a Feishu chat (CLI sessions have no chat; set `notify.force_chat`) |
 | `git status` shows `MM` | the index re-sync failed; the worker retries, or run `git reset -q HEAD -- <path>` |
-| Message says `llm unavailable → digest` | provider timeout or auxiliary slots busy; lower `llm_timeout_seconds` or set `summary.mode = "digest"` |
+| Message says `llm unavailable → …` | provider timeout or auxiliary slots busy; lower `llm_timeout_seconds`, or set `summary.enabled = false` |
 
 ## Known limits
 

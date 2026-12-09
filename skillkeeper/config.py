@@ -13,16 +13,15 @@ from typing import Any
 LOGGER = logging.getLogger(__name__)
 
 DEFAULTS: dict[str, Any] = {
+    # diff   : the raw diff — complete, ugly
+    # digest : file list + headings — readable, incomplete
     "content": {
-        "mode": "summary",  # diff | summary
+        "mode": "diff",
         "diff": {"max_lines_per_file": 40, "max_lines_total": 120},
     },
-    "summary": {
-        "mode": "auto",  # auto | digest | llm
-        "llm_timeout_seconds": 8.0,
-        "llm_failure": "digest",  # digest | skip
-        "auto": {"max_files": 2, "max_added_lines": 40, "max_block_chars": 1000},
-    },
+    # One switch for "let the model reorganise the body into prose"; the body itself is
+    # still shown underneath, so a failed call costs nothing but the note.
+    "summary": {"enabled": True, "llm_timeout_seconds": 8.0},
     "notify": {
         "review": True,
         "curator": True,
@@ -48,9 +47,7 @@ DEFAULTS: dict[str, Any] = {
     },
 }
 
-_CONTENT_MODES = {"diff", "summary"}
-_SUMMARY_MODES = {"auto", "digest", "llm"}
-_LLM_FAILURES = {"digest", "skip"}
+_CONTENT_MODES = {"diff", "digest"}
 _LANGUAGES = {"auto", "en", "zh-CN", "zh-TW", "zh-HK"}
 _COMPLETION_MODES = {"auto", "thread", "idle"}
 
@@ -94,13 +91,8 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     diff["max_lines_total"] = int(_number(diff.get("max_lines_total"), 120, minimum=1))
 
     summary = cfg.setdefault("summary", {})
-    summary["mode"] = _one_of(summary.get("mode"), _SUMMARY_MODES, "auto")
-    summary["llm_failure"] = _one_of(summary.get("llm_failure"), _LLM_FAILURES, "digest")
+    summary["enabled"] = _flag(summary.get("enabled"), True)
     summary["llm_timeout_seconds"] = _number(summary.get("llm_timeout_seconds"), 8.0, minimum=0.01)
-    auto = summary.setdefault("auto", {})
-    auto["max_files"] = int(_number(auto.get("max_files"), 2, minimum=0))
-    auto["max_added_lines"] = int(_number(auto.get("max_added_lines"), 40, minimum=0))
-    auto["max_block_chars"] = int(_number(auto.get("max_block_chars"), 1000, minimum=0))
 
     notify = cfg.setdefault("notify", {})
     notify["review"] = _flag(notify.get("review"), True)
@@ -139,7 +131,7 @@ def load(path: Path | str | None, *, previous: dict[str, Any] | None = None) -> 
 
 
 def get(cfg: dict[str, Any], dotted: str, default: Any = None) -> Any:
-    """Read ``"summary.auto.max_files"`` out of a nested dict."""
+    """Read ``"content.diff.max_lines_total"`` out of a nested dict."""
     node: Any = cfg
     for part in dotted.split("."):
         if not isinstance(node, dict) or part not in node:
@@ -156,30 +148,21 @@ def render_default_config() -> str:
 # actually in effect (default vs config.toml) plus the last auto decision.
 
 [content]
-# diff    : paste the raw diff (bounded by [content.diff])
-# summary : render a summary (see [summary])
-mode = "summary"
+# diff   : the raw diff — complete, but long and hard to read
+# digest : file list + headings — readable, but only the skeleton
+mode = "diff"
 
 [content.diff]
+# 0 = no limit (both the per-file and the total cap)
 max_lines_per_file = 40
 max_lines_total = 120
 
 [summary]
-# digest : structured digest, no model call
-# llm    : summarize with the active model
-# auto   : decide per change using [summary.auto]
-mode = "auto"
+# Let the model reorganise the body above into prose, in the session's language.
+# The body is still shown underneath, so a failed call only costs the note.
+enabled = true
 # Wall-clock cap, including time spent waiting for an auxiliary concurrency slot.
 llm_timeout_seconds = 8.0
-# digest | skip — what to do when the llm call times out or fails.
-llm_failure = "digest"
-
-[summary.auto]
-# All three must hold to use digest; any breach selects llm.
-# Line/block counts, not total characters: long paths and code fences inflate those.
-max_files = 2
-max_added_lines = 40
-max_block_chars = 1000
 
 [notify]
 review = true

@@ -10,8 +10,6 @@
   "user.line": "• 使用者畫像  {text}",
   "staged.line": "• 待批准  {n} 項",
   "commit.line": "提交：{sha}",
-  "auto.note": "auto→{mode}（{files} 個檔案，+{added}/−{removed}）",
-  "fallback.note": "llm 不可用 → digest（{reason}）",
   "truncated": "…（另有 {n} 項）",
   "pending.note": "另有 {n} 條來自先前逾時未提交的執行",
   "git.no_repo": "技能目錄不是 Git 倉庫——已送出報告，未提交",
@@ -26,5 +24,6 @@
   "pending.dropped": "⚠️ 超過待補交上限，捨棄 {n} 條",
   "curator.window_unknown": "run.json 缺 started_at——僅報告，未提交",
   "item.unreadable": "• {name}  （內容不可讀）",
-  "fallback.diff.note": "llm 不可用 → 僅原始 diff（{reason}）"
+  "fallback.diff.note": "llm 不可用 → 僅原始 diff（{reason}）",
+  "fallback.digest.note": "llm 不可用 → 僅清單（{reason}）"
 }

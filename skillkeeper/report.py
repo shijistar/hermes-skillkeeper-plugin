@@ -156,34 +156,9 @@ def _owning_skill(rel: str, repo_root: Path) -> str:
     return ""
 
 
-def choose_mode(cfg: Mapping[str, Any], analysis: Analysis) -> tuple[str, str]:
-    """``("digest"|"llm", reason)`` — deterministic, so the note is reproducible."""
-    configured = str(cfg.get("summary", {}).get("mode") or "auto")
-    if configured in {"digest", "llm"}:
-        return configured, "config"
-    limits = cfg.get("summary", {}).get("auto", {}) or {}
-    files = len(analysis.files)
-    details = f"{files} file(s), +{analysis.added}/-{analysis.removed}"
-    if (
-        files <= int(limits.get("max_files", 2))
-        and analysis.added <= int(limits.get("max_added_lines", 40))
-        and analysis.max_block_chars <= int(limits.get("max_block_chars", 1000))
-    ):
-        return "digest", details
-    return "llm", details
-
-
-def wants_summary(cfg: Mapping[str, Any], mode: str) -> bool:
-    """Should this report ask the model for prose?
-
-    ``mode`` is what ``choose_mode`` picked; ``auto`` only answers "is the change small enough
-    to skip a model call", which is the wrong question once the raw diff is what gets shown.
-    """
-    summary_mode = str(cfg.get("summary", {}).get("mode") or "auto")
-    content_mode = str(cfg.get("content", {}).get("mode") or "summary")
-    if mode == "llm":
-        return True
-    return content_mode == "diff" and summary_mode != "digest"
+def summary_enabled(cfg: Mapping[str, Any]) -> bool:
+    """One switch for "let the model reorganise this into prose"."""
+    return bool(cfg.get("summary", {}).get("enabled", True))
 
 
 def _item_line(item: FileDiff, lang: str) -> str:
@@ -232,18 +207,14 @@ def render_review(
     memory_items: Sequence[Mapping[str, Any]] = (),
     commit_sha: str | None = None,
     pending: int = 0,
-    mode: str = "digest",
-    reason: str = "",
     llm_summary: str | None = None,
     fallback: str = "",
-    auto_note: str | None = None,
-    skeleton: bool = False,
     no_repo: bool = False,
     commit_error: str = "",
     pending_dropped: int = 0,
 ) -> str:
-    content_mode = str(cfg.get("content", {}).get("mode") or "summary")
-    show_content = not skeleton and bool(cfg.get("notify", {}).get("include_content", True))
+    content_mode = str(cfg.get("content", {}).get("mode") or "digest")
+    show_content = bool(cfg.get("notify", {}).get("include_content", True))
     skills = len(analysis.files)
     lines: list[str] = []
 
@@ -257,18 +228,17 @@ def render_review(
     if show_content:
         memory_lines, staged = _memory_lines(memory_items, lang)
 
-    if content_mode == "diff" and skills and show_content:
+    if skills and show_content:
         if llm_summary:
+            # Ahead of the body: the reader decides from this whether to read the diff.
             lines.append(llm_summary.strip())
             lines.append("")
         elif fallback:
-            lines.append(i18n.t("fallback.diff.note", lang, reason=fallback))
-        lines.extend(_render_diff(cfg, analysis, lang))
-        lines.extend(memory_lines)
-        if staged:
-            lines.append(i18n.t("staged.line", lang, n=staged))
-    else:
-        if show_content:
+            key = "fallback.diff.note" if content_mode == "diff" else "fallback.digest.note"
+            lines.append(i18n.t(key, lang, reason=fallback))
+        if content_mode == "diff":
+            lines.extend(_render_diff(cfg, analysis, lang))
+        else:
             limits = cfg.get("content", {}).get("digest", {}) or {}
             max_files = int(limits.get("max_files", _DEFAULT_DIGEST_FILES) or 0)
             max_headings = int(limits.get("max_headings", _DEFAULT_DIGEST_HEADINGS) or 0)
@@ -280,12 +250,10 @@ def render_review(
                     lines.append(i18n.t("heading", lang, text=heading))
             if max_files > 0 and skills > max_files:
                 lines.append(i18n.t("truncated", lang, n=skills - max_files))
-        if llm_summary:
-            lines.append(llm_summary.strip())
-        lines.extend(memory_lines)
-        if staged:
-            lines.append(i18n.t("staged.line", lang, n=staged))
 
+    lines.extend(memory_lines)
+    if staged:
+        lines.append(i18n.t("staged.line", lang, n=staged))
     if pending:
         lines.append(i18n.t("pending.note", lang, n=pending))
     if pending_dropped:
@@ -296,12 +264,6 @@ def render_review(
         lines.append(i18n.t("git.no_repo", lang))
     if commit_error:
         lines.append(i18n.t("commit.failed", lang, error=commit_error[:160]))
-    # In diff mode the mode label would contradict the summary above the diff:
-    # “auto→digest” describes a rendering choice the reader cannot see.
-    if auto_note and content_mode != "diff":
-        lines.append(auto_note)
-    if mode == "llm" and not llm_summary and fallback:
-        lines.append(i18n.t("fallback.note", lang, reason=fallback))
     return "\n".join(lines)
 
 

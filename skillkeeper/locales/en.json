@@ -10,8 +10,6 @@
   "user.line": "• user profile  {text}",
   "staged.line": "• pending approval  {n} item(s)",
   "commit.line": "commit: {sha}",
-  "auto.note": "auto→{mode} ({files} files, +{added}/-{removed})",
-  "fallback.note": "llm unavailable → digest ({reason})",
   "truncated": "… (+{n} more)",
   "pending.note": "{n} entr(ies) from an earlier timed-out run",
   "git.no_repo": "not a git repository — change reported, not committed",
@@ -26,5 +24,6 @@
   "pending.dropped": "⚠️ {n} deferred run(s) dropped (over the 20 cap)",
   "curator.window_unknown": "run.json has no started_at — reported, not committed",
   "item.unreadable": "• {name}  (content unavailable)",
-  "fallback.diff.note": "llm unavailable → raw diff only ({reason})"
+  "fallback.diff.note": "llm unavailable → raw diff only ({reason})",
+  "fallback.digest.note": "llm unavailable → digest only ({reason})"
 }

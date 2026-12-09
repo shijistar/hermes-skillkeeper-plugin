@@ -8,8 +8,8 @@ from skillkeeper import bootstrap, commands
 from tests.support import store_blob
 
 CFG = {
-    "content": {"mode": "summary"},
-    "summary": {"mode": "digest"},
+    "content": {"mode": "diff"},
+    "summary": {"enabled": True},
     "notify": {"include_content": True, "language": "en"},
     "completion": {"idle_seconds": 1},
 }
@@ -46,8 +46,8 @@ def test_config_reports_effective_values(repo: Path) -> None:
 
     text = commands.handle(runtime, "config")
 
-    assert "content.mode = summary" in text
-    assert "summary.mode = digest" in text
+    assert "content.mode = diff" in text
+    assert "summary.enabled = True" in text
     assert "cursor = entry-7" in text
     assert "last report = review @ abc123" in text
 

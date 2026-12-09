@@ -2,6 +2,26 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
+## 2026-12-09 — 0.5.0
+
+**Breaking config change** (no released users): `content.mode` is now `diff | digest` and the
+model is one switch, `summary.enabled`. Removed: `summary.mode` (`auto|digest|llm`),
+`summary.llm_failure`, `summary.auto.{max_files,max_added_lines,max_block_chars}`.
+
+- The old shape had two axes that shared one renderer: `content.mode` chose the body, `summary.mode`
+  chose whether a model ran, and `auto` picked between them with three thresholds. Every
+  combination of the two had to be reasoned about by hand, which is how "diff mode never calls the
+  model" survived as a special case. Four combinations, two settings, no interaction:
+  `diff|digest` × `summary.enabled: true|false`.
+- The model now sees the hunks, not just file names and headings — up to 6000 characters of diff —
+  and is asked to reorganise without inventing a motive, in the session's language. That is what
+  makes an English `SKILL.md` produce a Chinese note. Its length is its own call: no fixed sentence
+  count, no fixed number of points.
+- The summary renders above the body; when the call fails the body is shown as-is with a line
+  saying why (`llm unavailable → raw diff only` / `→ digest only`), never silently.
+- `auto` thresholds, `choose_mode()`, the `auto→digest` footer and the `llm_failure = "skip"` mode
+  are gone; memory-only runs no longer call the model at all.
+
 ## 2026-12-09
 
 - **Diff mode keeps the model summary.** `content.mode = "diff"` used to skip the model call

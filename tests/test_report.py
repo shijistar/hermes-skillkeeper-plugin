@@ -57,29 +57,6 @@ def test_analyse_marks_deleted_and_created(tmp_path: Path, home: Path) -> None:
     assert by_name["new.md"].action == "create"
 
 
-def test_choose_mode_uses_thresholds(tmp_path: Path, home: Path) -> None:
-    repo = tmp_path / "skills"
-    repo.mkdir()
-    small = repo / "small.md"
-    sha = store_blob(home, b"a\n")
-    analysis = report.analyse([entry([], [(str(small), sha)], action="create")], repo, home)
-
-    cfg = {
-        "summary": {
-            "mode": "auto",
-            "auto": {"max_files": 2, "max_added_lines": 40, "max_block_chars": 1000},
-        }
-    }
-    mode, reason = report.choose_mode(cfg, analysis)
-    assert mode == "digest" and "file" in reason
-
-    cfg["summary"]["auto"]["max_files"] = 0
-    assert report.choose_mode(cfg, analysis)[0] == "llm"
-
-    cfg["summary"]["mode"] = "digest"
-    assert report.choose_mode(cfg, analysis) == ("digest", "config")
-
-
 def test_render_review_digest(tmp_path: Path, home: Path) -> None:
     repo = tmp_path / "skills"
     repo.mkdir()
@@ -146,9 +123,13 @@ def test_render_curator_counts() -> None:
     assert "1234567890ab" in text
 
 
-def test_fallback_note_when_llm_produced_nothing(tmp_path: Path, home: Path) -> None:
-    cfg = {"content": {"mode": "summary"}, "notify": {"include_content": True}, "summary": {"mode": "llm"}}
-    text = report.render_review(
-        cfg, "en", report.Analysis(), mode="llm", fallback="timeout", commit_sha=None
-    )
-    assert "llm unavailable → digest (timeout)" in text
+def test_fallback_note_names_the_body_the_reader_gets(tmp_path: Path, home: Path) -> None:
+    repo = tmp_path / "skills"
+    repo.mkdir()
+    path = repo / "demo.md"
+    sha = store_blob(home, b"a\n")
+    analysis = report.analyse([entry([], [(str(path), sha)], action="create")], repo, home)
+    for mode, expected in (("diff", "raw diff only"), ("digest", "digest only")):
+        cfg = {"content": {"mode": mode}, "notify": {"include_content": True}}
+        text = report.render_review(cfg, "en", analysis, fallback="timeout")
+        assert expected in text
