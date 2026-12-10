@@ -28,5 +28,10 @@
   "fallback.diff.note": "llm unavailable → raw diff only ({reason})",
   "fallback.digest.note": "llm unavailable → digest only ({reason})",
   "summary.slot_refused": "⚠️ The summary skipped its slot: the host refused the task key ({reason}), so reasoning/timeout settings did not apply. If the host reworded that refusal, update `_SLOT_REFUSAL` in skillkeeper.",
-  "summary.slot_unmatched": "⚠️ The summary call looks refused as an unregistered auxiliary task ({reason}), which no longer matches skillkeeper's check — update `_SLOT_REFUSAL`."
+  "summary.slot_unmatched": "⚠️ The summary call looks refused as an unregistered auxiliary task ({reason}), which no longer matches skillkeeper's check — update `_SLOT_REFUSAL`.",
+  "summary.hint": "re-run the summary: /skillkeeper summary {sha}",
+  "summary.failed": "⚠️ the summary could not be written: {reason}",
+  "summary.empty": "the model returned an empty summary",
+  "summary.unavailable": "the host exposes no model interface, so the summary cannot be re-run",
+  "summary.no_files": "commit {sha} has no readable files to summarise"
 }

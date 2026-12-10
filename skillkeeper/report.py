@@ -8,6 +8,7 @@ from __future__ import annotations
 import difflib
 import logging
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -149,6 +150,64 @@ def analyse(
     return analysis
 
 
+def _git(repo_root: Path, *args: str) -> str:
+    """``git`` stdout for one command; a failure is a message for the caller, not a crash."""
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), *args], capture_output=True, text=True, timeout=30
+    )
+    if proc.returncode != 0:
+        raise ValueError(proc.stderr.strip()[:200] or f"git {args[0]} failed")
+    return proc.stdout
+
+
+def _git_file(repo_root: Path, spec: str) -> str | None:
+    """One blob as text, or None when it is missing or binary.
+
+    Binary content would decode into noise the model then "summarises"; a file the report shows
+    as unreadable is the honest answer, and it is what ``analyse`` does for a missing blob.
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "show", spec], capture_output=True, timeout=30
+    )
+    if proc.returncode or b"\x00" in proc.stdout:
+        return None
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def from_git(repo_root: Path, sha: str) -> Analysis:
+    """One commit as a report-shaped ``Analysis``, for a manual summary.
+
+    A ledger entry carries no commit id, so a re-run cannot replay the window a report used; the
+    commit is the only source. Paths come from ``show --name-status`` (a rename is read as a
+    delete plus a create: two paths explain themselves better than a move), contents from
+    ``<sha>^:path`` and ``<sha>:path``, and the metrics go through ``_diff_metrics`` so a manual
+    run sees the same prompt shape as an automatic one.
+    """
+    repo_root = Path(repo_root)
+    root = len(_git(repo_root, "rev-list", "--parents", "-n", "1", sha).split()) == 1
+    analysis = Analysis()
+    for line in _git(repo_root, "show", "--name-status", "--no-renames", "--format=", sha).splitlines():
+        code, _, rel = line.partition("\t")
+        if not rel or code[:1] not in {"A", "C", "D", "M", "T"}:
+            continue
+        action = {"A": "create", "D": "delete"}.get(code[:1], "patch")
+        before = "" if root or action == "create" else _git_file(repo_root, f"{sha}^:{rel}")
+        after = "" if action == "delete" else _git_file(repo_root, f"{sha}:{rel}")
+        item = FileDiff(rel=rel, action=action, skill=_owning_skill(rel, repo_root))
+        if before is None or after is None:
+            item.unreadable = True
+            analysis.files.append(item)
+            continue
+        diff, added, removed, headings, block = _diff_metrics(before, after, rel)
+        item.added, item.removed = added, removed
+        item.headings = headings
+        item.max_block_chars = block
+        item.diff_lines = diff
+        item.before_text, item.after_text = before, after
+        analysis.files.append(item)
+    return analysis
+
+
 def _owning_skill(rel: str, repo_root: Path) -> str:
     """The skill directory a repo-relative path lives in (empty when it is not in one)."""
     parts = Path(rel).parts
@@ -272,6 +331,10 @@ def render_review(
         lines.append(i18n.t("pending.dropped", lang, n=pending_dropped))
     if commit_sha:
         lines.append(i18n.t("commit.line", lang, sha=commit_sha[:12]))
+        # A failed summary is recoverable: name the command that runs it again for this commit,
+        # right where the reader already is. Skipped when content is hidden (nothing to recover).
+        if fallback and show_content:
+            lines.append(i18n.t("summary.hint", lang, sha=commit_sha[:12]))
         # Digest lists files only; name the command that shows the change itself. Skipped
         # for diff mode (the change is already there) and when content is hidden.
         if content_mode != "diff" and show_content:

@@ -28,5 +28,10 @@
   "fallback.diff.note": "llm 不可用 → 仅原始 diff（{reason}）",
   "fallback.digest.note": "llm 不可用 → 仅清单（{reason}）",
   "summary.slot_refused": "⚠️ 摘要未走槽位：宿主拒绝了任务键（{reason}），reasoning/超时设置本次未生效。若宿主改写了这句提示，请更新 skillkeeper 的 `_SLOT_REFUSAL`。",
-  "summary.slot_unmatched": "⚠️ 摘要疑似因「未注册的辅助任务」被拒（{reason}），但文案已不匹配 skillkeeper 的判断——请更新 `_SLOT_REFUSAL`。"
+  "summary.slot_unmatched": "⚠️ 摘要疑似因「未注册的辅助任务」被拒（{reason}），但文案已不匹配 skillkeeper 的判断——请更新 `_SLOT_REFUSAL`。",
+  "summary.hint": "重新生成摘要：/skillkeeper summary {sha}",
+  "summary.failed": "⚠️ 摘要重跑失败：{reason}",
+  "summary.empty": "模型返回了空摘要",
+  "summary.unavailable": "宿主没有可用的模型接口，无法重跑摘要",
+  "summary.no_files": "提交 {sha} 没有可摘要的文件"
 }

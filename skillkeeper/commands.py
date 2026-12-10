@@ -5,7 +5,7 @@ import difflib
 import subprocess
 from typing import Any
 
-from . import commit, config as config_mod, ledger, report
+from . import commit, config as config_mod, ledger, pipelines, report
 
 
 def _git_show(skills, sha: str, path: str | None) -> str:
@@ -52,7 +52,7 @@ def _last_commit(runtime: Any) -> str | None:
     return report_data.get("commit")
 
 
-def handle(runtime: Any, raw_args: str) -> str:
+def handle(runtime: Any, raw_args: str, session_id: str = "") -> str:
     tokens = (raw_args or "").split()
     if not tokens:
         return usage()
@@ -78,12 +78,26 @@ def handle(runtime: Any, raw_args: str) -> str:
         if len(target) >= 7 and all(c in "0123456789abcdef" for c in target):
             return _git_show(runtime.skills, target, path)
         return _entry_diff(runtime, target)
+    if command == "summary":
+        # Re-run the model on one commit, on demand: a report whose summary failed leaves the
+        # reader a line pointing here (``summary.hint``). ``last`` follows ``diff last``.
+        target = rest[0] if rest else "last"
+        sha = _last_commit(runtime) if target == "last" else target
+        if not sha:
+            return "no committed change yet"
+        if len(sha) < 7 or any(c not in "0123456789abcdef" for c in sha.lower()):
+            return f"not a commit id: {sha}"
+        try:
+            return pipelines.rerun_summary(runtime, sha, runtime.language(session_id))
+        except ValueError as exc:
+            return f"summary failed: {exc}"
     return usage()
 
 
 def usage() -> str:
     return (
         "/skillkeeper diff [last|<sha>|<entry-id>] [--skill <name>]\n"
+        "/skillkeeper summary [last|<sha>]\n"
         "/skillkeeper report\n"
         "/skillkeeper config"
     )
@@ -120,7 +134,9 @@ def render_config(runtime: Any) -> str:
 
 
 def make_handler(runtime: Any):
-    def handler(raw_args: str) -> str:
+    # The host passes ``session_id`` when the handler declares it, so the summary uses the
+    # language the session actually speaks (``notify.language = auto``).
+    def handler(raw_args: str, session_id: str = "") -> str:
         try:
             checker = getattr(runtime, "_ensure_upstream_check", None)
             if checker:
@@ -128,7 +144,7 @@ def make_handler(runtime: Any):
             reloader = getattr(runtime, "reload_config", None)
             if reloader:
                 reloader()  # a hand edit must show up in `/skillkeeper config`
-            return handle(runtime, raw_args)
+            return handle(runtime, raw_args, session_id)
         except Exception as exc:  # noqa: BLE001 - a slash command must not raise
             return f"skillkeeper error: {exc}"
 

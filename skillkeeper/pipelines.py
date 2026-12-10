@@ -247,10 +247,30 @@ def llm_prompt(analysis: report.Analysis, run: Any, lang: str) -> str:
             lines.append(line)
             used += len(line)
         lines.append("```")
-    for event in run.memory:
+    for event in (run.memory if run is not None else ()):
         if not event.staged:
             lines.append(f"- {event.target} memory: {event.text[:200]}")
     return "\n".join(lines)
+
+
+def rerun_summary(runtime: Any, sha: str, lang: str) -> str:
+    """Write the summary for one commit on demand, through the same prompt and slot.
+
+    A report's summary can fail (or be disabled and later wanted); this is the manual route. It
+    runs inline because the host runs plugin commands without an answer deadline — the wait is
+    the caller's own request, not a turn blocked behind them.
+    """
+    if runtime._llm is None:
+        return i18n.t("summary.unavailable", lang)
+    analysis = report.from_git(runtime.skills, sha)
+    if not analysis.files:
+        return i18n.t("summary.no_files", lang, sha=sha[:12])
+    timeout = float(config_mod.get(runtime.cfg, "summary.llm_timeout_seconds", 35.0))
+    try:
+        text = runtime._llm(llm_prompt(analysis, None, lang), timeout)
+    except Exception as exc:  # noqa: BLE001 - the command reports it; reports are untouched
+        return i18n.t("summary.failed", lang, reason=str(exc)[:160])
+    return (text or "").strip() or i18n.t("summary.empty", lang)
 
 
 def _notify(runtime: Any, chat_id: str | None, text: str, *, kind: str) -> None:

@@ -758,8 +758,11 @@ def register(ctx: Any) -> None:
             register_command(
                 "skillkeeper",
                 handler=make_handler(runtime),
-                description="Inspect what a background review or curator run changed.",
-                args_hint="diff [last|<sha>|<entry-id>] [--skill <name>] | report | config",
+                description="Inspect what a background review or curator run changed, or re-run a summary.",
+                args_hint=(
+                    "diff [last|<sha>|<entry-id>] [--skill <name>] | summary [last|<sha>] | "
+                    "report | config"
+                ),
             )
     except Exception:  # noqa: BLE001 - an older host without plugin commands
         LOGGER.debug("skillkeeper: command registration skipped", exc_info=True)

@@ -4,6 +4,12 @@ Version lives in `plugin.yaml`; entries are dated.
 
 ## 2026-12-10
 
+**New:** `/skillkeeper summary [last|<sha>]` writes the summary for one commit on demand: the same
+prompt and auxiliary slot a report uses, with the change rebuilt from `git show` (a ledger entry
+carries no commit id). A report whose summary failed now ends with
+`重新生成摘要：/skillkeeper summary <sha>`, so a timeout no longer costs the note for good. The
+command also works with `summary.enabled = false` — that switch governs only the automatic run.
+
 **Fixed:** a background report no longer says `llm 不可用` when the review runs inside a
 multiplexed gateway. The registries that hold a plugin's auxiliary tasks are per Hermes home, and
 the host takes that home from a context variable a fresh worker thread does not inherit: the
