@@ -1,0 +1,70 @@
+# skillkeeper — precise, ledger-driven auto-commit for the skills library.
+# Copy to config.toml (post-install.sh does it) and edit there; `/skillkeeper config`
+# prints the values actually in effect.
+
+[content]
+# diff   : paste the diff (bounded by [content.diff])
+# digest : file list + headings instead of a diff — readable, but only the skeleton
+mode = "diff"
+
+[content.diff]
+# unified : a changed line appears twice, once with "-" and once with "+"
+# word    : a replaced pair is shown as one line with [-old-]{+new+}; a full rewrite
+#           falls back to the two-line form because the marks stop helping
+style = "unified"
+# 0 = no limit
+max_lines_per_file = 40
+max_lines_total = 120
+
+[summary]
+# Let the model reorganise the body above into prose, in the session's language.
+# The body is still shown underneath, so a failed call only costs the note.
+enabled = true
+# How much the model may think before writing the note.
+# off     : no thinking — fastest, and the only setting that stayed stable in testing
+# default : leave it to the provider (30-90s for a large diff on opencode-go)
+# minimal | low | medium | high : ask for that effort (gateway-dependent; "medium"
+#           measured slower than "default" here)
+reasoning = "off"
+# Wall-clock cap, including time spent waiting for an auxiliary concurrency slot.
+# Below ~25 a cold provider queue reports "timeout" and the note is dropped.
+llm_timeout_seconds = 35.0
+
+[notify]
+review = true
+curator = true
+# Empty = the most recently active Feishu conversation.
+force_chat = ""
+# Whether the message shows skill/memory text (turn off for shared group chats).
+include_content = true
+# auto | en | zh-CN | zh-TW | zh-HK
+# auto samples the user's own messages per session (script level: Latin -> en,
+# traditional-only glyphs -> zh-TW, Cantonese glyphs -> zh-HK, plain Chinese -> zh-CN).
+language = "auto"
+
+[git]
+# auto : commit when the skills directory is a git repository, otherwise report only
+# on   : always try to commit (log a warning when the directory is not a repository)
+# off  : never commit; reports still go out
+mode = "auto"
+
+[completion]
+# auto   : review thread when available, quiet gap otherwise
+# idle   : always the quiet gap (use when an upgrade renames the review thread)
+# thread : review thread only; memory-only runs then wait for the 15-minute cap
+mode = "auto"
+idle_seconds = 20.0
+# Ledger sweep: commits review/curator entries that no hook claimed. Hooks are the fast
+# path; a bounded hook (post_tool_call) runs on a throwaway worker and some review writes
+# never raise a lifecycle event at all. 0 disables the sweep.
+sweep_seconds = 30.0
+# An entry younger than this may still be part of a review that is still writing.
+sweep_grace_seconds = 90.0
+# Only entries younger than this are swept: a fresh state file sees the whole ledger as
+# unsettled, and sweeping years of history would stall the thread.
+sweep_max_age_seconds = 3600.0
+
+[debug]
+# Log every hook the plugin receives (name, is_background_review, thread) — one INFO line
+# per tool call, so turn it off once a hook problem is understood.
+hooks = false

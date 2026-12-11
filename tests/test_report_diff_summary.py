@@ -1,0 +1,35 @@
+"""A raw diff explains nothing on its own: diff mode still gets prose from the model."""
+from __future__ import annotations
+
+from skillkeeper import report
+
+DIFF_CFG = {
+    "content": {"mode": "diff", "diff": {"max_lines_per_file": 0, "max_lines_total": 0}},
+    "notify": {"include_content": True},
+}
+
+
+def analysis() -> report.Analysis:
+    result = report.Analysis()
+    item = report.FileDiff(rel="demo-skill/SKILL.md", action="patch", added=2, removed=1)
+    item.diff_lines = ["--- a/demo-skill/SKILL.md", "+++ b/demo-skill/SKILL.md", "@@ -1 +1 @@", "-old", "+new"]
+    result.files.append(item)
+    return result
+
+
+def test_diff_mode_puts_the_summary_above_the_diff() -> None:
+    text = report.render_review(DIFF_CFG, "en", analysis(), llm_summary="The rule about hooks moved.")
+    assert text.index("The rule about hooks moved.") < text.index("@@ -1 +1 @@")
+
+
+def test_diff_mode_says_so_when_the_model_was_unavailable() -> None:
+    """Silence here used to read as "nothing worth summarising" rather than "no model"."""
+    text = report.render_review(DIFF_CFG, "en", analysis(), fallback="timeout")
+    assert "timeout" in text
+    assert "@@ -1 +1 @@" in text
+
+
+def test_summary_is_one_switch_for_both_bodies() -> None:
+    assert report.summary_enabled({"summary": {"enabled": True}}) is True
+    assert report.summary_enabled({"summary": {"enabled": False}}) is False
+    assert report.summary_enabled({}) is True   # default on

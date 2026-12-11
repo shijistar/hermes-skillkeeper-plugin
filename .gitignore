@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+config.toml
+build/
+*.egg-info/
+dist/
+.codegraph/
