@@ -109,6 +109,11 @@ class CompletionTracker:
         with self._lock:
             return [session_id for session_id, run in self._runs.items() if self._is_ready_locked(run)]
 
+    def tracked(self) -> list[str]:
+        """Every session still being tracked, ready or not (the timeout cap needs them)."""
+        with self._lock:
+            return list(self._runs)
+
     def has(self, session_id: str) -> bool:
         """True while a review for this session is still being tracked."""
         with self._lock:

@@ -27,13 +27,22 @@ def _entry_diff(runtime: Any, entry_id: str) -> str:
     if match is None:
         return f"no ledger entry {entry_id}"
     out: list[str] = []
-    for item in match.get("after") or []:
-        rel = item.get("path") or ""
-        before_sha = next(
-            (b.get("sha256") for b in match.get("before") or [] if b.get("path") == rel), None
-        )
+    before_by = {
+        (item.get("path") or ""): item.get("sha256")
+        for item in match.get("before") or []
+        if item.get("path")
+    }
+    after_by = {
+        (item.get("path") or ""): item.get("sha256")
+        for item in match.get("after") or []
+        if item.get("path")
+    }
+    # The union, not just `after`: a deletion (before only) used to print "no text diff".
+    for rel in sorted(set(before_by) | set(after_by)):
+        before_sha = before_by.get(rel)
+        after_sha = after_by.get(rel)
         before = commit.read_blob(runtime.home, before_sha) if before_sha else b""
-        after = commit.read_blob(runtime.home, item.get("sha256")) or b""
+        after = (commit.read_blob(runtime.home, after_sha) if after_sha else b"") or b""
         out.extend(
             difflib.unified_diff(
                 (before or b"").decode("utf-8", "replace").splitlines(),

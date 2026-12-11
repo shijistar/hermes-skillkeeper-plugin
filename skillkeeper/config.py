@@ -88,32 +88,45 @@ def _flag(value: Any, fallback: bool) -> bool:
     return value if isinstance(value, bool) else fallback
 
 
+def _table(parent: dict[str, Any], key: str) -> dict[str, Any]:
+    """The sub-table at *key*, replacing a scalar a hand edit left there.
+
+    ``content = "diff"`` is valid TOML and would otherwise reach ``content.get(...)`` as a
+    string — an ``AttributeError`` at plugin construction, which takes the whole plugin down.
+    """
+    value = parent.get(key)
+    if not isinstance(value, dict):
+        value = {}
+        parent[key] = value
+    return value
+
+
 def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     """Coerce a merged config into the shapes the runtime assumes (never raises)."""
     defaults = DEFAULTS
-    content = cfg.setdefault("content", {})
+    content = _table(cfg, "content")
     content["mode"] = _one_of(content.get("mode"), _CONTENT_MODES, defaults["content"]["mode"])
-    diff = content.setdefault("diff", {})
+    diff = _table(content, "diff")
     diff["style"] = _one_of(diff.get("style"), _DIFF_STYLES, "unified")
     diff["max_lines_per_file"] = int(_number(diff.get("max_lines_per_file"), 40, minimum=0))
     diff["max_lines_total"] = int(_number(diff.get("max_lines_total"), 120, minimum=0))
 
-    summary = cfg.setdefault("summary", {})
+    summary = _table(cfg, "summary")
     summary["enabled"] = _flag(summary.get("enabled"), True)
     summary["reasoning"] = _one_of(summary.get("reasoning"), _REASONING_LEVELS, "off")
     summary["llm_timeout_seconds"] = _number(summary.get("llm_timeout_seconds"), 35.0, minimum=0.01)
 
-    notify = cfg.setdefault("notify", {})
+    notify = _table(cfg, "notify")
     notify["review"] = _flag(notify.get("review"), True)
     notify["curator"] = _flag(notify.get("curator"), True)
     notify["include_content"] = _flag(notify.get("include_content"), True)
     notify["force_chat"] = str(notify.get("force_chat") or "").strip()
     notify["language"] = _one_of(notify.get("language"), _LANGUAGES, "auto")
 
-    git = cfg.setdefault("git", {})
+    git = _table(cfg, "git")
     git["mode"] = _one_of(git.get("mode"), {"auto", "on", "off"}, "auto")
 
-    completion = cfg.setdefault("completion", {})
+    completion = _table(cfg, "completion")
     completion["mode"] = _one_of(completion.get("mode"), _COMPLETION_MODES, "auto")
     completion["idle_seconds"] = _number(completion.get("idle_seconds"), 20.0, minimum=1.0)
     return cfg
@@ -136,7 +149,13 @@ def load(path: Path | str | None, *, previous: dict[str, Any] | None = None) -> 
             if previous is not None:
                 return copy.deepcopy(previous)
             data = {}
-    return validate(_merge(DEFAULTS, data))
+    try:
+        return validate(_merge(DEFAULTS, data))
+    except Exception as exc:  # noqa: BLE001 - a config shape must never block load
+        LOGGER.warning("skillkeeper: cannot validate config %s: %s", path, exc)
+        if previous is not None:
+            return copy.deepcopy(previous)
+        return copy.deepcopy(DEFAULTS)
 
 
 def get(cfg: dict[str, Any], dotted: str, default: Any = None) -> Any:

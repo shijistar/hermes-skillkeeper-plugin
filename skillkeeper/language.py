@@ -111,6 +111,11 @@ class LanguageMemory:
                 data[STATE_KEY] = current
 
             self._store.mutate(merge)
+            if not self._store.last_write_ok:
+                # Not on disk: keep the samples so the next flush retries them.
+                with self._lock:
+                    self._dirty = True
+                return False
             return True
         except Exception:  # noqa: BLE001 - a language hint must never break anything
             LOGGER.warning("skillkeeper: cannot persist language memory", exc_info=True)

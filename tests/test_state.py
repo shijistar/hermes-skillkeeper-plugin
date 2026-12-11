@@ -1,6 +1,8 @@
 """State store: one file, many writers."""
 from __future__ import annotations
 
+import json
+
 import threading
 from pathlib import Path
 
@@ -53,3 +55,37 @@ def test_corrupt_state_reads_as_empty_and_is_rewritten(tmp_path: Path) -> None:
     assert store.load() == {}
     store.update(last_entry_id="e1")
     assert store.load()["last_entry_id"] == "e1"
+
+def test_mutate_leaves_an_unreadable_state_file_alone(tmp_path: Path) -> None:
+    """A permission error is not "empty state": rewriting would drop the cursor and retries."""
+    path = tmp_path / "state.json"
+    store = StateStore(path)
+    store.update(last_entry_id="e1", settled_ids=["a"])
+    before = path.read_text(encoding="utf-8")
+    path.chmod(0o000)
+    try:
+        store.mutate(lambda data: data.update(pending_sessions=["s1"]))
+        assert store.last_write_ok is False
+    finally:
+        path.chmod(0o644)
+
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_a_corrupt_state_file_is_still_rebuilt(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    path.write_text("{", encoding="utf-8")
+    store = StateStore(path)
+
+    store.mutate(lambda data: data.update(last_entry_id="e1"))
+
+    assert json.loads(path.read_text(encoding="utf-8"))["last_entry_id"] == "e1"
+
+
+def test_mutate_reports_a_failed_save(tmp_path: Path, monkeypatch) -> None:
+    store = StateStore(tmp_path / "state.json")
+    monkeypatch.setattr(store, "save", lambda data: False)
+
+    store.mutate(lambda data: data.update(last_entry_id="e1"))
+
+    assert store.last_write_ok is False

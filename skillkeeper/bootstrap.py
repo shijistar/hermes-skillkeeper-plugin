@@ -459,6 +459,9 @@ class Skillkeeper:
                 return
             recent, self._recent_dirty = list(self._recent[-RECENT_SESSIONS:]), False
         self.state.mutate(lambda stored: stored.update(recent_sessions=recent))
+        if not self.state.last_write_ok:
+            with self._session_lock:
+                self._recent_dirty = True  # not on disk: keep it for the next tick
 
     def poll(self) -> None:
         if self._closed:
@@ -466,10 +469,15 @@ class Skillkeeper:
         self.flush()
         self._retry_unsynced()
         now = self.clock()
-        for session_id in self.tracker.ready_sessions():
+        for session_id in self.tracker.tracked():
             started = self._run_started_at.get(session_id, now)
             if now - started > MAX_WAIT_SECONDS:
+                # The cap covers every tracked run: in `thread` mode a run with no thread
+                # (memory-only, or a bounded hook that dropped it) is never "ready", and
+                # without this it would sit here until the process restarted.
                 self._defer(session_id, reason="timeout")
+                continue
+            if not self.tracker.is_ready(session_id):
                 continue
             self.finish_review(session_id)
 
@@ -483,7 +491,15 @@ class Skillkeeper:
         if not pending:
             return
         failed = commit.sync_index(self.skills, pending)
-        self.state.mutate(lambda data: data.update(unsynced_paths=failed))
+        attempted = set(pending)
+
+        def apply(data: dict[str, Any]) -> None:
+            # Another commit may have recorded debt while sync_index ran; only the paths this
+            # attempt actually handled may leave the list.
+            added = {str(item) for item in data.get("unsynced_paths") or []} - attempted
+            data["unsynced_paths"] = sorted(added | set(failed))
+
+        self.state.mutate(apply)
 
     # -- pipelines (thin, so the public API stays here) -------------------
     def finish_review(self, session_id: str) -> str | None:

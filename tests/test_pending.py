@@ -194,3 +194,20 @@ def test_off_mode_never_mentions_the_repository(tmp_path: Path) -> None:
 
     assert text and not commits
     assert "not a git repository" not in text
+
+def test_a_thread_mode_run_without_a_thread_still_times_out(tmp_path: Path) -> None:
+    """`completion.mode = "thread"` leaves a no-thread run永远 not-ready; the cap must catch it."""
+    now = [1_000.0]
+    runtime, sent, commits = make_runtime(
+        tmp_path,
+        cfg={"completion": {"mode": "thread", "idle_seconds": 1}},
+        clock=lambda: now[0],
+    )
+    runtime.on_memory_event(session_id="S1", target="user", text="x")
+    assert runtime.tracker.has("S1")
+
+    now[0] += 15 * 60 + 1
+    runtime.poll()
+
+    assert runtime.state.load()["pending_sessions"] == ["S1"]
+    assert commits == []

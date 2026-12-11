@@ -79,3 +79,22 @@ def test_git_mode_validation(tmp_path: Path) -> None:
     path.write_text('[git]\nmode = "yes"\n', encoding="utf-8")
     assert config.get(config.load(path), "git.mode") == "auto"
     assert config.get(config.load(None), "git.mode") == "auto"
+
+def test_a_scalar_in_a_table_slot_falls_back_to_defaults(tmp_path: Path) -> None:
+    """`content = "diff"` is valid TOML; it must not reach `.get()` as a string."""
+    path = tmp_path / "config.toml"
+    path.write_text('content = "diff"\nnotify = 3\n', encoding="utf-8")
+
+    cfg = config.load(path)
+
+    assert isinstance(cfg["content"], dict) and isinstance(cfg["notify"], dict)
+    assert cfg["content"]["diff"]["style"] == "unified"
+
+
+def test_a_scalar_inside_a_table_is_replaced(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[content]\ndiff = false\n", encoding="utf-8")
+
+    cfg = config.load(path)
+
+    assert isinstance(cfg["content"]["diff"], dict)

@@ -82,3 +82,14 @@ def test_two_processes_merge_instead_of_overwriting(tmp_path: Path) -> None:
 
     saved = store.load()["langs"]
     assert "lang:session:s1" in saved and "lang:session:s2" in saved
+
+def test_a_failed_flush_keeps_the_samples_for_the_next_one(tmp_path: Path, monkeypatch) -> None:
+    memory, store = make(tmp_path)
+    memory.observe("s1", "zh-CN")
+    monkeypatch.setattr(store, "save", lambda data: False)
+
+    assert memory.flush() is False
+
+    monkeypatch.undo()
+    assert memory.flush() is True
+    assert "s1" in (tmp_path / "state.json").read_text(encoding="utf-8")

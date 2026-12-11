@@ -71,8 +71,11 @@ def _states(entries: Iterable[dict[str, Any]], repo_root: Path) -> dict[str, dic
         for item in entry.get("before") or []:
             rel = relpath((item or {}).get("path"), repo_root)
             if rel:
-                states.setdefault(rel, {"before": None, "after": None, "action": action})
-                states[rel]["before"] = str(item.get("sha256") or "")
+                state = states.setdefault(rel, {"before": None, "after": None, "action": action})
+                # The window may hold several edits of one path: keep the first "before"
+                # so the diff spans the whole change, not just its last step.
+                if state["before"] is None:
+                    state["before"] = str(item.get("sha256") or "")
         for item in entry.get("after") or []:
             rel = relpath((item or {}).get("path"), repo_root)
             if rel:

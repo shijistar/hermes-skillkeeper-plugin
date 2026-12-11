@@ -4,6 +4,25 @@ Version lives in `plugin.yaml`; entries are dated.
 
 ## 2026-12-11
 
+**Fixed:** nine review findings from the first PR pass, all in the commit/state path:
+
+- `state.mutate` no longer rewrites a state file it cannot read (a permission error used to look
+  like "no state" and drop the cursor, the retry debt and the pending sessions); a corrupt JSON
+  body is still rebuilt. A failed save now sets `last_write_ok`, and the language memory and the
+  recent-session cache keep their dirty flag until the write lands.
+- `config.validate` coerces a scalar left in a table slot (`content = "diff"` is valid TOML) and
+  `load()` falls back to the previous config instead of letting the plugin fail to construct.
+- The 15-minute cap in `poll()` now covers every tracked run: in `thread` mode a run with no thread
+  (memory-only, or a bounded hook that dropped it) is never "ready" and used to wait for a restart.
+- `commit._content` reads the worktree file once and hashes that buffer, so an edit between the hash
+  and the read can no longer be committed.
+- The report keeps the **first** `before` digest per path, so several edits of one file in one
+  window read as `base → final`, not `last step → final`.
+- The sweep applies the quiet period to the session's **newest** entry; an aged entry no longer
+  drags a review that is still writing into the commit.
+- `/skillkeeper diff <entry>` diffs the union of before/after paths, so a deletion shows its text.
+- `PLUGIN.md` no longer suggests baselining the cursor to the newest id unconditionally.
+
 **New:** a compatibility audit that watches the plugin's contracts with the installed Hermes, not
 just the upstream features it is waiting for. `upstream.py` now holds a `Contract` per internal
 fact the plugin relies on — `aux.register_api`, `aux.registry_by_home`, `aux.refusal_text`,

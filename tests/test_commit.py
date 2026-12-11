@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import threading
 from pathlib import Path
 
@@ -98,3 +100,14 @@ def test_concurrent_commits_serialise(repo: Path, home: Path) -> None:
     assert porcelain(repo) == ""
     assert head_bytes(repo, "c.md") == b"c.md\n"
     assert head_bytes(repo, "d.md") == b"d.md\n"
+
+def test_content_hashes_the_single_read(tmp_path: Path) -> None:
+    """One read: hashing a second read would commit bytes nobody reviewed."""
+    from skillkeeper import commit
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("hello\n", encoding="utf-8")
+    digest = hashlib.sha256(b"hello\n").hexdigest()
+
+    assert commit._content(repo, "a.md", digest, tmp_path) == b"hello\n"

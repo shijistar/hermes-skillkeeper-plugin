@@ -105,3 +105,22 @@ def test_diff_entry_rebuilds_from_blobs_without_a_commit(repo: Path) -> None:
 def test_handler_converts_exceptions_to_text() -> None:
     handler = commands.make_handler(None)
     assert handler("config").startswith("skillkeeper error:")
+
+def test_an_entry_diff_shows_a_deleted_file(repo: Path) -> None:
+    """A deletion has only `before`; the diff must not print "no text diff"."""
+    runtime = make_runtime(repo)
+    sha = store_blob(repo.parent, b"bye\n")
+    row = {
+        "id": "e-del",
+        "actor": "curator",
+        "action": "delete",
+        "skill": "demo",
+        "evidence": {"session_id": "chat-1"},
+        "before": [{"path": str(repo / "gone.md"), "sha256": sha}],
+        "after": [],
+    }
+    runtime.ledger_path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    out = commands.handle(runtime, "diff e-del")
+
+    assert "-bye" in out

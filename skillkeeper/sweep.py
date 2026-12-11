@@ -70,14 +70,17 @@ def sweep(runtime: Any) -> None:
         ts = pipelines._parse_ts(entry.get("ts"))
         if ts is None:
             continue
-        age = now - ts.timestamp()
-        if age < grace or age > max_age:
-            continue  # still being written, or old enough that a hook problem is moot
+        if now - ts.timestamp() > max_age:
+            continue  # older than the sweep window: a hook problem here is moot
         session_id = str((entry.get("evidence") or {}).get("session_id") or "")
         if not session_id or runtime.tracker.has(session_id):
             continue  # no session (curator pass) or a hook is already tracking it
-        candidates[session_id] = min(ts.timestamp(), candidates.get(session_id, ts.timestamp()))
+        # The grace period belongs to the session's newest entry: an aged entry must not
+        # drag a review that is still writing into the commit.
+        candidates[session_id] = max(ts.timestamp(), candidates.get(session_id, ts.timestamp()))
     for session_id in sorted(candidates, key=lambda item: candidates[item]):
+        if now - candidates[session_id] < grace:
+            continue  # still being written
         if runtime._closed:
             return
         LOGGER.info("skillkeeper: sweep is finishing session %s", session_id)

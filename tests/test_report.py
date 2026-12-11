@@ -158,3 +158,21 @@ def test_fallback_note_names_the_body_the_reader_gets(tmp_path: Path, home: Path
         cfg = {"content": {"mode": mode}, "notify": {"include_content": True}}
         text = report.render_review(cfg, "en", analysis, fallback="timeout")
         assert expected in text
+
+def test_the_first_before_is_kept_for_repeated_edits(tmp_path: Path, home: Path) -> None:
+    """base -> v1 -> v2 in one window has to read as base -> v2, not v1 -> v2."""
+    repo = tmp_path / "skills"
+    repo.mkdir()
+    path = repo / "skills" / "demo" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    v0 = store_blob(home, b"base\n")
+    v1 = store_blob(home, b"base\none\n")
+    v2 = store_blob(home, b"base\none\ntwo\n")
+    rows = [
+        entry([(str(path), v0)], [(str(path), v1)], entry_id="e1"),
+        entry([(str(path), v1)], [(str(path), v2)], entry_id="e2"),
+    ]
+
+    item = report.analyse(rows, repo, home).files[0]
+
+    assert (item.added, item.removed) == (2, 0)

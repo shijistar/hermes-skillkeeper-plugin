@@ -88,8 +88,14 @@ cursor is never guessed forward.
 A fresh state file next to an old ledger (the plugin installed later, or `plugin-data` deleted) sees
 every historical entry as unsettled: the watermark stays at `none`, each run re-scans the whole
 ledger, and `settled_ids` grows until the 2000 cap. Commits are correct — only entries a run actually
-carries are committed — but the state file is larger than it needs to be. Rewriting `state.json` by
-hand to add `cursor_semantic = "v2"` and the newest ledger id as `last_entry_id` settles it in place.
+carries are committed — but the state file is larger than it needs to be.
+
+Baselining by hand is the only way to skip that history: stop the reviews first (or wait for an idle
+moment), then write `cursor_semantic = "v2"` and a `last_entry_id` **only after confirming that
+every entry up to it is already committed**. That watermark is taken as settled without checking the
+ledger, so naming the newest id while a review is still in flight marks its entries handled: they are
+never committed and never reported. `pending_sessions` and any entry after the watermark stay
+unsettled, which is what you want; an entry before it is skipped for good.
 
 A failed commit settles nothing (the entries stay unsettled and the session joins
 `pending_sessions`), and a commit whose tree equals HEAD settles without creating an empty commit.

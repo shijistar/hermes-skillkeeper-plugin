@@ -174,10 +174,12 @@ def _content(repo: Path, rel: str, expected: str, hermes_home: Path) -> bytes:
     disk = repo / rel
     if disk.is_file():
         try:
-            if sha256_file(disk) == expected:
-                return disk.read_bytes()
+            # One read: hashing a second read would commit bytes nobody reviewed.
+            data = disk.read_bytes()
         except OSError:
-            pass
+            data = None
+        if data is not None and hashlib.sha256(data).hexdigest() == expected:
+            return data
     blob = read_blob(hermes_home, expected)
     if blob is None:
         raise GitError(f"no content for {rel}: ledger blob {expected[:12]} is missing")
