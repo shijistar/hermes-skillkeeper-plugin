@@ -34,8 +34,10 @@ def test_plugin_loads_without_the_repo_on_sys_path(tmp_path: Path) -> None:
     assert loaded["hooks"] == [
         "on_skill_lifecycle",
         "post_curator_run",
+        "post_llm_call",
         "post_tool_call",
         "pre_llm_call",
     ]
+    assert loaded["sections"] == ["skillkeeper-compat"]
     assert loaded["commands"] == ["skillkeeper"]
     assert loaded["skills"] == ["skillkeeper"]

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Check a Hermes tree for the public seam this plugin would rather use.
+"""Audit a Hermes tree against the contracts this plugin depends on.
 
-The scan lives in ``skillkeeper/upstream.py`` — the plugin runs the same code itself
-once per Hermes install. This CLI is the manual counterpart:
+The audit lives in ``skillkeeper/upstream.py`` — the plugin runs the same code itself, at the end
+of the first turn after an install changes. This CLI is the manual counterpart:
 
     python scripts/upstream_seams.py --hermes ~/.hermes/hermes-agent
 
-Exit code 1 means a public review seam appeared — migrate per
-docs/upstream-hooks.md. Exit code 2 means the path is not a Hermes tree.
+Exit 0: every contract holds and no seam is open. Exit 1: a contract no longer matches, or a
+public seam appeared — see the printed fix lines and docs/upstream-hooks.md. Exit 2: the path is
+not a Hermes tree.
 """
 from __future__ import annotations
 
@@ -29,15 +30,24 @@ def main() -> int:
         print(f"not a Hermes tree: {root}")
         return 2
 
-    findings = upstream.scan(root)
-    for name, where in findings.items():
-        print(f"{name:42s} {'found' if where else 'missing'}" + (f"  ({where})" if where else ""))
+    result = upstream.check_contracts(root)
+    print(
+        f"hermes {upstream.version(root) or 'unknown'}: {len(result.breaks)} broken, "
+        f"{len(result.opportunities)} opportunity(ies), {result.elapsed_ms} ms"
+    )
+    for contract, observed in result.breaks:
+        print(f"  BROKEN {contract.id:36s} {observed}")
+        print(f"         {contract.fix}")
+    for contract, observed in result.opportunities:
+        print(f"  SEAM   {contract.id:36s} found in {observed}")
 
-    seams = upstream.public_seams(findings)
-    if seams:
-        print(f"\nA public seam exists ({', '.join(seams)}) — migrate per docs/upstream-hooks.md.")
+    if result.breaks:
+        print("\nA contract no longer matches this Hermes — see the fix lines above.")
         return 1
-    print("\nNo public review seam yet; keep the current detection path.")
+    if result.opportunities:
+        print("\nA public seam exists — migrate per docs/upstream-hooks.md.")
+        return 1
+    print("\nEvery contract holds; no public seam yet.")
     return 0
 
 

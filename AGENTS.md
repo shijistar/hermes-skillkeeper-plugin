@@ -123,11 +123,12 @@ hermes -p <profile> plugins enable skillkeeper
 7. **No upstream changes.** The plugin only uses public hooks and `ctx`. `tools.skill_provenance` and
    the `bg-review` thread name are the only private seams; both are documented in
    [docs/upstream-hooks.md](docs/upstream-hooks.md) with the upstream hook (Plan A) that would
-   replace them. `upstream.py` re-checks for that hook once per Hermes install on the first hook or
-   command and messages the operator when it appears — keep that probe read-only, off the hot path
-   (daemon thread), and idempotent per install identity. `completion.mode = "idle"` remains the
-   fallback when the review thread is renamed.
-8. **English only.** Code comments, docstrings, README/PLUGIN/AGENTS/CHANGELOG, `after-install.md`,
+   replace them. `completion.mode = "idle"` remains the fallback when the review thread is renamed.
+8. **Every internal fact is a contract.** See [Compatibility contracts](#compatibility-contracts).
+   `upstream.py` probes them once per install identity from `post_llm_call` (end of turn, daemon
+   thread), writes a report, and the next session's prompt carries a pointer while anything is
+   broken. Keep probes read-only and targeted; never re-introduce a whole-tree scan into a turn.
+9. **English only.** Code comments, docstrings, README/PLUGIN/AGENTS/CHANGELOG, `after-install.md`,
    `docs/` and every comment in `config.example.toml` are English. The gate:
 
    ```bash
@@ -137,6 +138,48 @@ hermes -p <profile> plugins enable skillkeeper
 
    must return nothing. Chinese stays in `skillkeeper/locales/*.json`, in the skill's trigger
    examples, and in test fixtures that exercise the Chinese copy.
+
+## Compatibility contracts
+
+Hermes internals are a dependency surface, not a stable API. Anything this plugin reads from the
+install — a module path, a function name, a thread name, an error string, a config key, a hook
+name — can move in an upgrade and degrade a feature silently. So every such reliance is recorded
+once, in `skillkeeper/upstream.py`:
+
+```python
+Contract(
+    "aux.refusal_text",                       # <area>.<thing>
+    "message",                                # api | message | behavior | config | feature
+    "what we rely on, and what breaks without it",
+    "agent/plugin_llm.py",                    # one known file, one read
+    r"cannot route through auxiliary task",   # must still match
+    "what to change: file, symbol, and the test that proves it",
+)
+```
+
+Rules:
+
+1. **Same commit.** Code that references a Hermes internal, or that waits for an upstream feature,
+   adds its contract in the same commit. A reliance without a contract is an unreported breakage.
+2. **`fix` is an instruction, not a symptom.** It names the file, the symbol and the test to run —
+   it is what the operator (or the next session's model) acts on.
+3. **Probes are cheap and read-only.** One known file, one regex, well under 10 ms. A
+   whole-tree scan is not allowed here: the audit runs on a turn's path.
+4. **Feature wishes go to `OPPORTUNITIES`.** Presence means "upstream shipped it, migrate";
+   absence is normal. Contracts are the opposite: absence is the alarm.
+5. **Both directions are tested.** Every contract needs a sample that matches (healthy tree) and a
+   case that misses (`no match in …` / `missing file: …`) in `tests/test_compat_audit.py`.
+6. **Delete on adoption.** When a dependency goes away, delete its contract and say so in
+   `CHANGELOG.md`.
+
+The loop: `post_llm_call` → `_run_compat_check` → report at
+`plugin-data/<plugin>/compat/<identity>.md` (newest 10 kept) + one message per install identity →
+`/skillkeeper config` shows the last result → the next session's system prompt carries a pointer
+while `compat_check.broken` is non-empty. A notice that could not be sent is retried by the next
+process without probing again. `python scripts/upstream_seams.py --hermes <tree>` runs the same
+probes by hand (exit 1 on a break or an open seam). Two processes in one profile can each notify
+once for the same identity — the check reads state before it writes; one gateway per profile is
+the normal setup, and a duplicate message is the only cost.
 
 ## Commit and release flow
 
@@ -162,8 +205,8 @@ hermes -p <profile> plugins enable skillkeeper
 | `test_curator.py` | run-window filtering, `.curator_state`, transitions, notify/git switches |
 | `test_pending.py` | 15-minute cap → pending, carry-over commit, completion modes, git modes, llm fallback |
 | `test_commands.py` | `/skillkeeper diff|report|config`, entry reconstruction, error wrapping |
-| `test_upstream.py` | install root, identity (stamp/git/mtime), scan, public-seam selection |
-| `test_upstream_check.py` | one message per install, re-notify after an upgrade, quiet no-op |
+| `test_upstream.py` | install root, identity (stamp/git/mtime), version |
+| `test_compat_audit.py` | contract probes, missing vs reworded, report, one message per install, prompt section |
 | `test_upstream_seams.py` | the CLI: clean tree exits 0, a new hook exits 1, bad path exits 2 |
 | `test_cursor.py` | settlement, watermark, cross-session replay, double-pipeline dedupe |
 | `test_state.py` | concurrent `mutate`, two store instances, corrupt file |

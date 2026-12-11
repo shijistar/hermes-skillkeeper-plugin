@@ -178,7 +178,6 @@ class Skillkeeper:
     def on_skill_event(self, *, session_id: str, thread: Any) -> None:
         if self._closed or not session_id:
             return
-        self._ensure_upstream_check()
         if str(config_mod.get(self.cfg, "completion.mode", "auto")) == "idle":
             thread = None  # forced quiet-gap detection (host renamed the review thread)
         self._run_started_at.setdefault(session_id, self.clock())
@@ -190,7 +189,6 @@ class Skillkeeper:
     ) -> None:
         if self._closed or not session_id:
             return
-        self._ensure_upstream_check()
         self._run_started_at.setdefault(session_id, self.clock())
         self.tracker.on_memory(session_id, target=target, text=text, staged=staged)
         self._ensure_worker()
@@ -224,7 +222,6 @@ class Skillkeeper:
     def on_curator_run(self, payload: Mapping[str, Any]) -> None:
         if self._closed or payload.get("dry_run"):
             return  # a dry run changed nothing: no commit, no report, no state
-        self._ensure_upstream_check()
         # Bounded event (once per curator pass), and the process that ran the pass may exit
         # the moment it returns — `hermes curator run` on the CLI does exactly that — so this
         # cannot wait for the 200 ms worker tick.
@@ -255,18 +252,27 @@ class Skillkeeper:
             return
         self.language_memory.observe(session_id, detected)
 
-    # -- upstream seam check --------------------------------------------
-    def _ensure_upstream_check(self) -> None:
-        """Run the "did Hermes grow a public review hook?" probe once per process."""
+    # -- compatibility audit ---------------------------------------------
+    def _ensure_compat_check(self, *, lang: str = "") -> None:
+        """Start the audit once per process, at the end of a turn (never mid-task)."""
         with self._upstream_lock:
             if self._upstream_started:
                 return
             self._upstream_started = True
         threading.Thread(
-            target=self._run_upstream_check, name="skillkeeper-upstream", daemon=True
+            target=self._run_compat_check,
+            kwargs={"lang": lang},
+            name="skillkeeper-upstream",
+            daemon=True,
         ).start()
 
-    def _run_upstream_check(self) -> None:
+    def _run_compat_check(self, *, lang: str = "") -> None:
+        """Compare the install against every contract, once per install identity.
+
+        The probes only run when the identity changed (an upgrade or a profile switch), so a
+        normal turn costs one stat. Findings go to a report file first and to a message second:
+        the file is what the next session's model reads and acts on.
+        """
         try:
             root = upstream.find_root(self.home)
             if root is None:
@@ -274,37 +280,150 @@ class Skillkeeper:
             identity = upstream.identity(root)
             if not identity:
                 return
-            data = self.state.load()
-            last = data.get("upstream_check") or {}
-            same_install = str(last.get("identity") or "") == identity
-            seams = list(last.get("seams") or []) if same_install else []
-            if not same_install:
-                seams = upstream.public_seams(upstream.scan(root))
+            last = self.state.load().get("compat_check") or {}
+            if str(last.get("identity") or "") == identity:
+                self._retry_compat_notice(last, lang)
+                return
+            result = upstream.check_contracts(root)
+            when = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            report = self._write_compat_report(identity, root, result, when)
+            broken = [contract.id for contract, _ in result.breaks]
+            opportunities = [contract.id for contract, _ in result.opportunities]
             LOGGER.info(
-                "skillkeeper: upstream seam check (%s) -> %s",
-                identity[:24],
-                ", ".join(seams) or "none",
+                "skillkeeper: compat audit (%s) -> %d broken, %d opportunity, %d ms -> %s",
+                identity[:24], len(broken), len(opportunities), result.elapsed_ms,
+                report or "report not written",
             )
-            notified = bool(last.get("notified")) and same_install
-            if seams and not notified:
-                chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or pipelines.recent_chat(self)
-                if chat_id:
-                    self._sender(chat_id, i18n.t("upstream.note", self.language(""), seams=", ".join(seams)))
-                    notified = True
-                else:
-                    LOGGER.info("skillkeeper: upstream seam found but no chat to notify")
+            notified = self._announce(broken, opportunities, report, lang)
             self.state.mutate(
                 lambda stored: stored.update(
-                    upstream_check={
+                    compat_check={
                         "identity": identity,
-                        "seams": seams,
-                        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                        "at": when,
+                        "status": "ok" if result.ok else "broken",
+                        "report": str(report) if report else "",
+                        "broken": broken,
+                        "opportunities": opportunities,
+                        "elapsed_ms": result.elapsed_ms,
                         "notified": notified,
                     }
                 )
             )
-        except Exception as exc:  # noqa: BLE001 - a probe must never disturb the hooks
-            LOGGER.warning("skillkeeper: upstream seam check failed: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - an audit must never disturb the hooks
+            LOGGER.warning("skillkeeper: compat audit failed: %s", exc)
+
+    def _retry_compat_notice(self, last: Mapping[str, Any], lang: str) -> None:
+        """This install was probed already; only an unsent message can still be owed.
+
+        A gateway that restarted before any chat was known has no address to send to, and the
+        next process must not lose the notice just because the identity did not change.
+        """
+        if last.get("notified"):
+            LOGGER.debug("skillkeeper: compat audit unchanged (%s)", str(last.get("identity"))[:24])
+            return
+        broken = [str(item) for item in last.get("broken") or []]
+        opportunities = [str(item) for item in last.get("opportunities") or []]
+        if not broken and not opportunities:
+            return
+        report = Path(str(last["report"])) if last.get("report") else None
+        if not self._announce(broken, opportunities, report, lang):
+            return
+        self.state.mutate(
+            lambda stored: stored.update(
+                compat_check={**(stored.get("compat_check") or {}), "notified": True}
+            )
+        )
+
+    def _write_compat_report(
+        self, identity: str, root: Path, result: upstream.CompatResult, when: str
+    ) -> Path | None:
+        """One markdown file per install identity: the record a reader can act on later.
+
+        None when it could not be written: the message then omits the path instead of pointing
+        the reader at a file that is not there.
+        """
+        slug = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in identity)[:60]
+        path = self.state.path.parent / "compat" / f"{slug}.md"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                upstream.render_report(
+                    identity_value=identity,
+                    version_value=upstream.version(root),
+                    when=when,
+                    check=result,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            LOGGER.warning("skillkeeper: cannot write the compat audit report: %s", exc)
+            return None
+        self._prune_compat_reports(path)
+        return path
+
+    def _prune_compat_reports(self, current: Path, keep: int = 10) -> None:
+        """Keep the newest *keep* reports: one per identity, and identities do accumulate."""
+        try:
+            reports = sorted(
+                current.parent.glob("*.md"), key=lambda path: path.stat().st_mtime, reverse=True
+            )
+        except OSError:
+            return
+        for stale in reports[keep:]:
+            try:
+                stale.unlink()
+            except OSError:
+                return
+
+    def _announce(
+        self, broken: list[str], opportunities: list[str], report: Path | None, lang: str
+    ) -> bool:
+        """One message per install identity: the breaks, or else the new seam.
+
+        Two messages for one upgrade would be noise; the seam is the quieter of the two and it
+        is still in the report and in `/skillkeeper config`.
+        """
+        if not broken and not opportunities:
+            return False
+        chat_id = str(config_mod.get(self.cfg, "notify.force_chat", "") or "") or pipelines.recent_chat(self)
+        if not chat_id:
+            LOGGER.info("skillkeeper: compat audit found changes but no chat to notify")
+            return False
+        language = lang or self.language("")
+        try:
+            if broken:
+                if report is not None:
+                    self._sender(chat_id, i18n.t(
+                        "compat.breaks", language,
+                        n=len(broken), ids=", ".join(broken), path=str(report),
+                    ))
+                else:
+                    self._sender(chat_id, i18n.t(
+                        "compat.breaks.no_report", language,
+                        n=len(broken), ids=", ".join(broken),
+                    ))
+            else:
+                self._sender(chat_id, i18n.t(
+                    "upstream.note", language, seams=", ".join(opportunities)
+                ))
+        except Exception:  # noqa: BLE001 - a failed push must not lose the state write
+            LOGGER.warning("skillkeeper: compat audit message failed", exc_info=True)
+            return False
+        return True
+
+    def _compat_section(self, info: Mapping[str, Any]) -> str:
+        """Prompt paragraph for the next session: only while something is still broken."""
+        try:
+            stored = self.state.load().get("compat_check") or {}
+        except Exception:  # noqa: BLE001 - a prompt section must never fail the prompt
+            return ""
+        broken = [str(item) for item in stored.get("broken") or []]
+        report = str(stored.get("report") or "")
+        if not broken or not report or not Path(report).exists():
+            return ""
+        shown = ", ".join(broken[:4]) + (f" (+{len(broken) - 4})" if len(broken) > 4 else "")
+        lang = self.language(str(info.get("session_id") or ""))
+        return i18n.t("compat.section", lang, n=len(broken), ids=shown, path=report)
 
     # -- worker ----------------------------------------------------------
     def _ensure_worker(self) -> None:
@@ -736,10 +855,32 @@ def register(ctx: Any) -> None:
             session_id=str(kwargs.get("session_id") or ""),
         )
 
+    def on_post_llm_call(**kwargs: Any) -> None:
+        # End of turn: the reply is written and the tools are idle, so the audit's read-only
+        # probes never sit between the user and the answer.
+        session_id = str(kwargs.get("session_id") or "")
+        trace("post_llm_call", session=session_id)
+        runtime._ensure_compat_check(lang=runtime.language(session_id))
+
     ctx.register_hook("on_skill_lifecycle", on_skill_lifecycle)
     ctx.register_hook("post_tool_call", on_post_tool_call)
     ctx.register_hook("post_curator_run", on_post_curator_run)
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
+    ctx.register_hook("post_llm_call", on_post_llm_call)
+    # What an upgrade broke reaches the next session's model as a short prompt paragraph; the
+    # host drops an empty section, so it costs nothing while every contract holds.
+    register_section = getattr(ctx, "register_system_prompt_section", None)
+    if callable(register_section):
+        try:
+            register_section(
+                "skillkeeper-compat",
+                runtime._compat_section,
+                position="after_memory",
+                max_chars=600,
+            )
+        except Exception:  # noqa: BLE001 - an older host without prompt sections
+            LOGGER.warning("skillkeeper: compat prompt section skipped", exc_info=True)
+
     unload = getattr(ctx, "on_unload", None)
     if callable(unload):
         unload(runtime.stop)

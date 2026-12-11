@@ -2,7 +2,30 @@
 
 Version lives in `plugin.yaml`; entries are dated.
 
-## 2026-12-10
+## 2026-12-11
+
+**New:** a compatibility audit that watches the plugin's contracts with the installed Hermes, not
+just the upstream features it is waiting for. `upstream.py` now holds a `Contract` per internal
+fact the plugin relies on — `aux.register_api`, `aux.registry_by_home`, `aux.refusal_text`,
+`home.override_api`, `llm.complete_task`, three hook names, `prompt.section_api`, the `bg-review`
+thread name, the `review.summary` event — each with a probe and the fix to apply when it stops
+matching. An upgrade that moves a module, rewords a refusal or renames a hook now produces a
+report at `plugin-data/<plugin>/compat/<identity>.md` (per contract: what is relied on,
+the probe, what was observed, and the change to make), one message per install identity, and a
+pointer in the **next session's system prompt** (`skillkeeper-compat`, dropped by the host
+while nothing is broken) so the following conversation can fix it.
+
+The audit is triggered from `post_llm_call` — end of turn, after the reply — not from the hook
+path that a task is using, and it only re-probes when `install-stamp.json` / git HEAD changes. The
+probes read single known files instead of the whole tree: **1 ms for 15 probes against
+0.23.4**, where the previous whole-tree scan took 1035 ms over 2560 files. `AGENTS.md` records the
+rule: a new internal reference or an expected upstream feature ships with its contract.
+
+One message per install identity: a broken contract wins over a newly available seam (the seam
+stays in the report and in `/skillkeeper config`), and a notice that could not be sent — no chat
+known yet, or the send failed — is retried by the next process without probing again. Reports keep
+the newest ten; a report that cannot be written is announced without a path instead of pointing at
+a missing file.
 
 **New:** `/skillkeeper summary [last|<sha>]` writes the summary for one commit on demand: the same
 prompt and auxiliary slot a report uses, with the change rebuilt from `git show` (a ledger entry

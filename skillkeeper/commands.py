@@ -130,6 +130,17 @@ def render_config(runtime: Any) -> str:
     last = data.get("last_report") or {}
     if last:
         lines.append(f"last report = {last.get('kind')} @ {last.get('commit') or 'no commit'}")
+    compat = data.get("compat_check") or {}
+    if compat:
+        # `report missing` rather than an empty slot: a reader must see that the detail file
+        # they are pointed at is not there.
+        where = compat.get("report") or "report missing"
+        broken = compat.get("broken") or []
+        opportunities = compat.get("opportunities") or []
+        detail = f"{len(broken)} broken: {', '.join(broken)}" if broken else "no broken contract"
+        if opportunities:
+            detail += f"; opportunities: {', '.join(opportunities)}"
+        lines.append(f"compat = {compat.get('status')} @ {compat.get('at')} ({detail} | {where})")
     return "\n".join(lines)
 
 
@@ -138,9 +149,8 @@ def make_handler(runtime: Any):
     # language the session actually speaks (``notify.language = auto``).
     def handler(raw_args: str, session_id: str = "") -> str:
         try:
-            checker = getattr(runtime, "_ensure_upstream_check", None)
-            if checker:
-                checker()  # once per process; also runs on a command-only session
+            # No audit here: `post_llm_call` runs it at the end of the turn, so a command
+            # never pays for it and never races the reply.
             reloader = getattr(runtime, "reload_config", None)
             if reloader:
                 reloader()  # a hand edit must show up in `/skillkeeper config`

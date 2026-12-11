@@ -39,21 +39,4 @@ def test_identity_uses_an_install_stamp(tmp_path: Path) -> None:
     assert upstream.identity(root).startswith("stamp:")
 
 
-def test_scan_reports_a_public_hook_and_current_seams(tmp_path: Path) -> None:
-    root = make_tree(
-        tmp_path / "hermes",
-        'invoke_hook("post_background_review", payload)\n'
-        "threading.current_thread().name == 'bg-review'\n",
-    )
 
-    findings = upstream.scan(root)
-
-    assert findings["hook: post_background_review"] == "hermes_cli/plugins_dispatch.py"
-    assert findings["current seam: review thread name"] == "hermes_cli/plugins_dispatch.py"
-    assert upstream.public_seams(findings) == ["hook: post_background_review"]
-
-
-def test_scan_is_clean_without_seams(tmp_path: Path) -> None:
-    root = make_tree(tmp_path / "hermes", "HOOKS = []\n")
-
-    assert upstream.public_seams(upstream.scan(root)) == []

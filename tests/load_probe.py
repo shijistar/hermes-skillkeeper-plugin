@@ -23,6 +23,7 @@ class FakeContext:
         self.hooks: list[str] = []
         self.commands: list[str] = []
         self.skills: list[str] = []
+        self.sections: list[str] = []
 
     def register_hook(self, name: str, callback) -> None:
         assert callable(callback)
@@ -34,6 +35,11 @@ class FakeContext:
 
     def register_skill(self, name: str, path, **kwargs) -> object:
         self.skills.append(name)
+        return object()
+
+    def register_system_prompt_section(self, section_id: str, content, **kwargs) -> object:
+        assert callable(content)
+        self.sections.append(section_id)
         return object()
 
 
@@ -55,7 +61,7 @@ def main() -> int:
     spec.loader.exec_module(module)
     ctx = FakeContext()
     module.register(ctx)
-    print(json.dumps({"hooks": sorted(ctx.hooks), "commands": ctx.commands, "skills": ctx.skills}))
+    print(json.dumps({"hooks": sorted(ctx.hooks), "commands": ctx.commands, "skills": ctx.skills, "sections": ctx.sections}))
     return 0
 
 

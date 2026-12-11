@@ -37,6 +37,7 @@ def test_register_is_importable_and_wires_every_hook(tmp_path: Path, monkeypatch
     assert sorted(ctx.hooks) == [
         "on_skill_lifecycle",
         "post_curator_run",
+        "post_llm_call",
         "post_tool_call",
         "pre_llm_call",
     ]
@@ -76,3 +77,25 @@ def test_register_claims_the_summary_slot(tmp_path: Path, monkeypatch) -> None:
     defaults = calls[0][1]["defaults"]
     assert defaults["provider"] == "auto"
     assert defaults["timeout"] > 1
+
+
+def test_a_rejected_prompt_section_still_wires_every_hook(tmp_path: Path, monkeypatch) -> None:
+    """An older host may validate position/max_chars more strictly; the hooks must survive it."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    module = load_plugin()
+
+    class Strict(FakeContext):
+        def register_system_prompt_section(self, *args, **kwargs) -> None:  # noqa: ANN002
+            raise ValueError("position not supported")
+
+    ctx = Strict()
+    module.register(ctx)
+
+    assert sorted(ctx.hooks) == [
+        "on_skill_lifecycle",
+        "post_curator_run",
+        "post_llm_call",
+        "post_tool_call",
+        "pre_llm_call",
+    ]

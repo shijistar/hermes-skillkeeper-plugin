@@ -1,8 +1,14 @@
+"""The manual counterpart of the audit: ``scripts/upstream_seams.py``.
+
+The plugin runs the same probes itself; this CLI is what a person (or CI) runs against a tree.
+"""
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
+
+from tests.support import contract_install
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "upstream_seams.py"
 
@@ -15,29 +21,40 @@ def run(root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def make_tree(tmp_path: Path, body: str) -> Path:
-    root = tmp_path / "hermes"
-    (root / "hermes_cli").mkdir(parents=True)
-    (root / "hermes_cli" / "plugins_dispatch.py").write_text(body, encoding="utf-8")
-    (root / "hermes_cli" / "plugins_context.py").write_text("class Ctx:\n    pass\n", encoding="utf-8")
-    (root / "hermes_cli" / "plugin_events.py").write_text("", encoding="utf-8")
-    return root
+def test_a_clean_tree_exits_zero(tmp_path: Path) -> None:
+    proc = run(contract_install(tmp_path / "home"))
 
-
-def test_reports_missing_seams_and_exits_zero(tmp_path: Path) -> None:
-    proc = run(make_tree(tmp_path, "HOOKS = ['on_skill_lifecycle']\n"))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "hook: post_background_review" in proc.stdout and "missing" in proc.stdout
+    assert "0 broken" in proc.stdout
+    assert "Every contract holds" in proc.stdout
 
 
-def test_reports_a_new_public_hook_and_exits_one(tmp_path: Path) -> None:
-    proc = run(make_tree(tmp_path, 'invoke_hook("post_background_review", payload)\n'))
+def test_a_broken_contract_exits_one_with_the_fix(tmp_path: Path) -> None:
+    proc = run(contract_install(tmp_path / "home", present={"aux.refusal_text"}))
+
     assert proc.returncode == 1
-    assert "hook: post_background_review" in proc.stdout and "found  (hermes_cli" in proc.stdout
+    assert "BROKEN" in proc.stdout
+    assert "aux.register_api" in proc.stdout
+    assert "start_aux_slot()" in proc.stdout  # the fix, not just the symptom
+
+
+def test_a_public_seam_exits_one_and_says_migrate(tmp_path: Path) -> None:
+    root = contract_install(tmp_path / "home")
+    (root / "hermes_cli" / "plugins.py").write_text(
+        "VALID_HOOKS = {'on_skill_lifecycle', 'post_curator_run', 'post_llm_call',"
+        " 'post_background_review'}\n",
+        encoding="utf-8",
+    )
+
+    proc = run(root)
+
+    assert proc.returncode == 1
+    assert "SEAM" in proc.stdout and "post_background_review" in proc.stdout
     assert "migrate" in proc.stdout
 
 
 def test_rejects_a_non_hermes_directory(tmp_path: Path) -> None:
     proc = run(tmp_path)
+
     assert proc.returncode == 2
     assert "not a Hermes tree" in proc.stdout
